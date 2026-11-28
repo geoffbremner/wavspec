@@ -89,6 +89,19 @@ func reading(table: MeterTable, time: Double) -> (rms: Float, peak: Float) {
     return (table.rms[index], held)
 }
 
+/// What the meter's numbers show at `time`. They change once a second. During second s they show the second
+/// before it: its highest block peak, and the RMS at the moment it ended. Before the first second ends they
+/// show the live reading.
+func readoutReading(table: MeterTable, time: Double) -> (rms: Float, peak: Float) {
+    guard time >= 1 else { return reading(table: table, time: time) }
+    let last = table.rms.count - 1
+    let second = Int(time.rounded(.down))
+    let end = min(max(second * 60, 0), last)
+    let start = min(max((second - 1) * 60 + 1, 0), end)
+    let peak = table.peak[start...end].max() ?? table.peak[end]
+    return (table.rms[end], peak)
+}
+
 func dbfs(_ amplitude: Float) -> Double {
     return amplitude > 0 ? 20 * log10(Double(amplitude)) : -Double.infinity
 }

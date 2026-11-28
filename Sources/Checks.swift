@@ -38,7 +38,7 @@ enum Checks {
         // The numbers the meters show in the PNGs. For information only.
         let drawnTime = data.details.duration / 3
         for lane in data.lanes {
-            let level = reading(table: lane.meter, time: drawnTime)
+            let level = readoutReading(table: lane.meter, time: drawnTime)
             print("meter \(lane.name ?? "all") at \(String(format: "%.2f", drawnTime)) s: "
                     + "peak \(readoutText(dbfs(level.peak))), rms \(readoutText(dbfs(level.rms))) dBFS")
         }

@@ -61,6 +61,8 @@ private enum Colour {
     /// Waveform dBFS guide lines.
     static let guide = NSColor(white: 1, alpha: 0.10)
     static let outline = NSColor(white: 0, alpha: 0.7)
+    /// The peak readout: bright amber, easy to read on the grey surround.
+    static let peakReadout = NSColor(deviceRed: 1.00, green: 0.78, blue: 0.20, alpha: 1)
 
     /// Five evenly spaced stops across the spectrogram's 90 dB window.
     static let stops: [[Double]] = [
@@ -597,12 +599,12 @@ final class GlanceView: NSView {
         fill(NSRect(x: bar.minX, y: tickTop, width: bar.width, height: 2), .white)
     }
 
-    /// The meter's two values as numbers: peak in the tick's colour, RMS in the fill's.
+    /// The meter's two values as numbers, bold, changing once a second: peak in amber, RMS in the fill's colour.
     private func drawMeterReadout(_ table: MeterTable, peakBox: NSRect, rmsBox: NSRect, time: Double) {
-        let level = reading(table: table, time: time)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular)
+        let level = readoutReading(table: table, time: time)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
         (readoutText(dbfs(level.peak)) as NSString).draw(
-            in: peakBox, withAttributes: attributes(font: font, colour: .white, alignment: .center,
+            in: peakBox, withAttributes: attributes(font: font, colour: Colour.peakReadout, alignment: .center,
                                                     lineBreak: .byClipping))
         (readoutText(dbfs(level.rms)) as NSString).draw(
             in: rmsBox, withAttributes: attributes(font: font, colour: .controlAccentColor, alignment: .center,
