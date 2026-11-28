@@ -29,17 +29,17 @@ Security > Automation > WavSpec > Finder. It may ask again after a rebuild.
 | Option-Space | Show the Finder selection; press again to close |
 | Space | Play or pause |
 | Left, Right | Skip 5 seconds back or forward |
-| Up, Down | Spectrogram more or less sensitive (floor -140 to -80 dB) |
+| = or +, − | Spectrogram more or less sensitive (floor -140 to -80 dB) |
 | L | Logarithmic or linear frequency scale |
 | Click or drag | Move the playhead |
-| = or +, − | Zoom in or out ×2, around the playhead |
+| Up, Down | Zoom in or out ×2, around the playhead |
 | 0 | Zoom back to 1× |
 | Pinch, or Command-scroll | Zoom at the pointer |
 | Scroll | Pan, when zoomed |
 | Esc | Close |
 
 Zoom is in time only, for the waveform and spectrogram together. While zoomed and playing, the view
-follows the playhead. Scrolling stops the following until you press Space or an arrow, or click.
+follows the playhead. Scrolling stops the following until you press Space, Left or Right, or click.
 
 ## Command-line modes
 

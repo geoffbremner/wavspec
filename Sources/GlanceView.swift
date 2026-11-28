@@ -484,10 +484,10 @@ final class GlanceView: NSView {
         (times as NSString).draw(at: NSPoint(x: 16, y: y), withAttributes: style)
 
         let other = scale == .logarithmic ? "linear" : "log"
-        let keys = "Space: play    ← →: skip 5 s    ↑ ↓: sensitivity (\u{2212}\(Int(-floorDB)) dB)"
+        let keys = "Space: play    ← →: skip 5 s    \u{2212} +: sensitivity (\u{2212}\(Int(-floorDB)) dB)"
             + "    L: \(other)"
         // The longest hint that fits, if either does.
-        for hint in [keys + "    \u{2212} +: zoom    Esc: close", keys + "    Esc: close"] {
+        for hint in [keys + "    ↑ ↓: zoom    Esc: close", keys + "    Esc: close"] {
             let width = (hint as NSString).size(withAttributes: style).width
             if width + 140 < bounds.width {
                 (hint as NSString).draw(at: NSPoint(x: bounds.width - 16 - width, y: y), withAttributes: style)
@@ -503,11 +503,11 @@ final class GlanceView: NSView {
         case 49: playOrPause()
         case 123: skip(by: -5)
         case 124: skip(by: 5)
-        case 24, 69: zoomFromKey(to: timeWindow.zoom * 2)    // = and keypad +
-        case 27, 78: zoomFromKey(to: timeWindow.zoom / 2)    // - and keypad -
+        case 126: zoomFromKey(to: timeWindow.zoom * 2)   // Up
+        case 125: zoomFromKey(to: timeWindow.zoom / 2)   // Down
         case 29: zoomFromKey(to: 1)                      // 0
-        case 126: changeFloor(by: -10)
-        case 125: changeFloor(by: 10)
+        case 24, 69: changeFloor(by: -10)                // = and keypad +: more sensitive
+        case 27, 78: changeFloor(by: 10)                 // - and keypad -: less sensitive
         case 37:
             scale = scale.toggled
             onScaleChanged?(scale)
