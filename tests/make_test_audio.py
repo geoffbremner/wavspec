@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the test files T1-T5 of the product spec (section 10). Not part of the app.
+"""Makes the test files T1-T6 of the product spec (section 10). Not part of the app.
 
     python3 tests/make_test_audio.py build/test-audio
 """
@@ -57,6 +57,11 @@ def t1_sample(t):
     return (0.15 + 0.35 * t / 8) * tone
 
 
+def t6_left(t):
+    """A quiet 1 kHz sine, driven past full scale for 0.1 s so that `encode` hard-clips it."""
+    return (1.5 if 0.95 <= t < 1.05 else 0.25) * sine(1000, t)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: make_test_audio.py <folder>")
@@ -84,7 +89,10 @@ def main():
     right = [0.1 * sweep(100, 10000, 6, t) for t in times]
     write_wav(path("T4.wav"), 48000, 3, [left, right])
 
-    print("Wrote T1.wav, T2.wav, T3.wav, T4.wav and T5.wav to " + folder)
+    times = [i / 48000 for i in range(48000 * 4)]
+    write_wav(path("T6.wav"), 48000, 2, [[t6_left(t) for t in times], [0.25 * sine(1000, t) for t in times]])
+
+    print("Wrote T1.wav, T2.wav, T3.wav, T4.wav, T5.wav and T6.wav to " + folder)
 
 
 if __name__ == "__main__":

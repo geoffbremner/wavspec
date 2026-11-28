@@ -63,6 +63,8 @@ private enum Colour {
     static let outline = NSColor(white: 0, alpha: 0.7)
     /// The peak readout: bright amber, easy to read on the grey surround.
     static let peakReadout = NSColor(deviceRed: 1.00, green: 0.78, blue: 0.20, alpha: 1)
+    /// Behind the peak readout for a few seconds after a clip.
+    static let clip = NSColor(deviceRed: 0.86, green: 0.16, blue: 0.16, alpha: 1)
 
     /// Five evenly spaced stops across the spectrogram's 90 dB window.
     static let stops: [[Double]] = [
@@ -600,11 +602,19 @@ final class GlanceView: NSView {
     }
 
     /// The meter's two values as numbers, bold, changing once a second: peak in amber, RMS in the fill's colour.
+    /// For a few seconds after a clip, following the playhead, the peak is white on red, fading back to amber.
     private func drawMeterReadout(_ table: MeterTable, peakBox: NSRect, rmsBox: NSRect, time: Double) {
         let level = readoutReading(table: table, time: time)
         let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
+        var peakColour = Colour.peakReadout
+        let strength = CGFloat(clipStrength(table: table, time: time))
+        if strength > 0 {
+            Colour.clip.withAlphaComponent(strength).setFill()
+            NSBezierPath(roundedRect: peakBox, xRadius: 3, yRadius: 3).fill()
+            peakColour = NSColor.white.blended(withFraction: 1 - strength, of: Colour.peakReadout) ?? .white
+        }
         (readoutText(dbfs(level.peak)) as NSString).draw(
-            in: peakBox, withAttributes: attributes(font: font, colour: Colour.peakReadout, alignment: .center,
+            in: peakBox, withAttributes: attributes(font: font, colour: peakColour, alignment: .center,
                                                     lineBreak: .byClipping))
         (readoutText(dbfs(level.rms)) as NSString).draw(
             in: rmsBox, withAttributes: attributes(font: font, colour: .controlAccentColor, alignment: .center,

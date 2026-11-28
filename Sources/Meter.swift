@@ -102,6 +102,25 @@ func readoutReading(table: MeterTable, time: Double) -> (rms: Float, peak: Float
     return (table.rms[end], peak)
 }
 
+/// A block peak at or above this shows as 0.0 dBFS or more in the readout: the meter calls it a clip.
+let clipLevel = Float(pow(10.0, -0.05 / 20))
+/// How long the clip indicator lasts after the last clip, and how much of that is its fade.
+let clipHoldSeconds = 3.0
+let clipFadeSeconds = 0.5
+
+/// How strongly the clip indicator shows at `time`, 0 to 1. It is 1 for 2.5 s after the last clipped
+/// block at or before the playhead, then fades to 0 over 0.5 s.
+func clipStrength(table: MeterTable, time: Double) -> Double {
+    let index = min(max(Int((time * 60).rounded()), 0), table.peak.count - 1)
+    let first = max(0, index - Int(clipHoldSeconds * 60))
+    guard let last = stride(from: index, through: first, by: -1).first(where: { table.peak[$0] >= clipLevel })
+    else { return 0 }
+    let age = Double(index - last) / 60
+    let fadeStart = clipHoldSeconds - clipFadeSeconds
+    if age <= fadeStart { return 1 }
+    return min(max((clipHoldSeconds - age) / clipFadeSeconds, 0), 1)
+}
+
 func dbfs(_ amplitude: Float) -> Double {
     return amplitude > 0 ? 20 * log10(Double(amplitude)) : -Double.infinity
 }

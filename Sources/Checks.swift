@@ -39,8 +39,10 @@ enum Checks {
         let drawnTime = data.details.duration / 3
         for lane in data.lanes {
             let level = readoutReading(table: lane.meter, time: drawnTime)
+            let clip = clipStrength(table: lane.meter, time: drawnTime) > 0 ? "on" : "off"
             print("meter \(lane.name ?? "all") at \(String(format: "%.2f", drawnTime)) s: "
-                    + "peak \(readoutText(dbfs(level.peak))), rms \(readoutText(dbfs(level.rms))) dBFS")
+                    + "peak \(readoutText(dbfs(level.peak))), rms \(readoutText(dbfs(level.rms))) dBFS, "
+                    + "clip \(clip)")
         }
 
         let player: Player

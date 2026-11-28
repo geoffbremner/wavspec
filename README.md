@@ -1,7 +1,7 @@
 # WavSpec
 
 A menu-bar app that shows and plays the audio file selected in Finder: waveform, spectrogram,
-RMS and peak meters with once-a-second numeric readouts. AppKit only, built with Apple's Command Line Tools. No Xcode, no dependencies.
+RMS and peak meters with once-a-second numeric readouts and a clip indicator. AppKit only, built with Apple's Command Line Tools. No Xcode, no dependencies.
 Behaviour and layout are defined in `product-spec.md`.
 
 ## Build
@@ -51,7 +51,7 @@ The binary is `build/WavSpec.app/Contents/MacOS/WavSpec`.
 `--check` also draws the panel zoomed to 8× (less for very short files) into `<png>-zoom.png`,
 named without the first file's extension, and prints how long the read took.
 
-Test files (T1-T5): `python3 tests/make_test_audio.py build/test-audio`.
+Test files (T1-T6): `python3 tests/make_test_audio.py build/test-audio`.
 
 ## Layout
 
@@ -63,7 +63,7 @@ Test files (T1-T5): `python3 tests/make_test_audio.py build/test-audio`.
 | `Sources/FinderSelection.swift` | Asks Finder for the selected file |
 | `Sources/AudioReader.swift` | The model, and one read of a file into per-lane data |
 | `Sources/Spectrum.swift` | Spectrogram transform, row tables, frequency marks |
-| `Sources/Meter.swift` | RMS and block-peak tables, the once-a-second readout values, and the readout text |
+| `Sources/Meter.swift` | RMS and block-peak tables, the once-a-second readout values, the readout text, and the clip indicator's strength |
 | `Sources/Player.swift` | Playback |
 | `Sources/PanelController.swift` | The floating panel and its state |
 | `Sources/GlanceView.swift` | All drawing, keys, clicks, scrolls and pinches |
