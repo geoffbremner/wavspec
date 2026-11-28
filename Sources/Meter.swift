@@ -93,6 +93,15 @@ func dbfs(_ amplitude: Float) -> Double {
     return amplitude > 0 ? 20 * log10(Double(amplitude)) : -Double.infinity
 }
 
+/// A meter level as text: one decimal, U+2212 for minus, "−∞" for silence or anything below −99.95.
+func readoutText(_ dB: Double) -> String {
+    if !dB.isFinite || dB < -99.95 { return "\u{2212}\u{221E}" }
+    let value = (dB * 10).rounded() / 10
+    if value == 0 { return "0.0" }
+    if value > 0 { return "+" + String(format: "%.1f", value) }
+    return "\u{2212}" + String(format: "%.1f", -value)
+}
+
 /// Height on the 0 to -60 dBFS scale, 0 at the bottom and 1 at the top.
 func meterHeight(_ dB: Double) -> Double {
     return min(max((dB + 60) / 60, 0), 1)

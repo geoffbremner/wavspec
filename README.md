@@ -1,7 +1,7 @@
 # WavSpec
 
 A menu-bar app that shows and plays the audio file selected in Finder: waveform, spectrogram,
-RMS and peak meters. AppKit only, built with Apple's Command Line Tools. No Xcode, no dependencies.
+RMS and peak meters with numeric readouts. AppKit only, built with Apple's Command Line Tools. No Xcode, no dependencies.
 Behaviour and layout are defined in `product-spec.md`.
 
 ## Build
@@ -63,7 +63,7 @@ Test files (T1-T5): `python3 tests/make_test_audio.py build/test-audio`.
 | `Sources/FinderSelection.swift` | Asks Finder for the selected file |
 | `Sources/AudioReader.swift` | The model, and one read of a file into per-lane data |
 | `Sources/Spectrum.swift` | Spectrogram transform, row tables, frequency marks |
-| `Sources/Meter.swift` | RMS and block-peak tables |
+| `Sources/Meter.swift` | RMS and block-peak tables, and the readout text |
 | `Sources/Player.swift` | Playback |
 | `Sources/PanelController.swift` | The floating panel and its state |
 | `Sources/GlanceView.swift` | All drawing, keys, clicks, scrolls and pinches |

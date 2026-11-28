@@ -9,6 +9,9 @@ private struct Layout {
     let spectrogramRows: [NSRect]
     let meterBars: [NSRect]
     let meterScale: NSRect
+    /// The peak and RMS numbers, above and below each meter bar.
+    let peakReadouts: [NSRect]
+    let rmsReadouts: [NSRect]
 
     init(bounds: NSRect, laneCount: Int) {
         let width = bounds.width
@@ -25,8 +28,15 @@ private struct Layout {
         waveformRows = Layout.split(waveform, count: laneCount, gap: 4)
         spectrogramRows = Layout.split(spectrogram, count: laneCount, gap: 6)
         // Each bar spans the whole meter column; a single lane uses the L position.
-        meterBars = [width - 62, width - 27].prefix(laneCount).map { (x: CGFloat) -> NSRect in
+        let bars = [width - 62, width - 27].prefix(laneCount).map { (x: CGFloat) -> NSRect in
             return NSRect(x: x, y: plot.minY, width: 11, height: plot.height)
+        }
+        meterBars = bars
+        peakReadouts = bars.map { (bar: NSRect) -> NSRect in
+            return NSRect(x: bar.midX - 17, y: plot.minY - 12, width: 34, height: 11)
+        }
+        rmsReadouts = bars.map { (bar: NSRect) -> NSRect in
+            return NSRect(x: bar.midX - 17, y: plot.maxY + 1, width: 34, height: 11)
         }
         meterScale = NSRect(x: width - 51, y: plot.minY, width: 24, height: plot.height)
     }
@@ -323,6 +333,8 @@ final class GlanceView: NSView {
         drawWaveformScale(rows: layout.waveformRows, labels: scaleLabels, layout: layout)
         for (i, bar) in layout.meterBars.enumerated() {
             drawMeter(data.lanes[i].meter, in: bar, time: time)
+            drawMeterReadout(data.lanes[i].meter, peakBox: layout.peakReadouts[i],
+                             rmsBox: layout.rmsReadouts[i], time: time)
         }
         drawMeterScale(layout: layout, laneCount: data.lanes.count)
 
@@ -583,6 +595,18 @@ final class GlanceView: NSView {
         let peakY = bar.maxY - CGFloat(meterHeight(dbfs(level.peak))) * bar.height
         let tickTop = max(bar.minY, min(peakY - 1, bar.maxY - 2))
         fill(NSRect(x: bar.minX, y: tickTop, width: bar.width, height: 2), .white)
+    }
+
+    /// The meter's two values as numbers: peak in the tick's colour, RMS in the fill's.
+    private func drawMeterReadout(_ table: MeterTable, peakBox: NSRect, rmsBox: NSRect, time: Double) {
+        let level = reading(table: table, time: time)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular)
+        (readoutText(dbfs(level.peak)) as NSString).draw(
+            in: peakBox, withAttributes: attributes(font: font, colour: .white, alignment: .center,
+                                                    lineBreak: .byClipping))
+        (readoutText(dbfs(level.rms)) as NSString).draw(
+            in: rmsBox, withAttributes: attributes(font: font, colour: .controlAccentColor, alignment: .center,
+                                                   lineBreak: .byClipping))
     }
 
     private func drawFooter(played: Double, duration: Double) {
