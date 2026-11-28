@@ -44,16 +44,19 @@ private enum Colour {
     static let surround = NSColor(white: 0.27, alpha: 1)
     static let backing = NSColor.black
     static let lightGrey = NSColor(white: 0.66, alpha: 1)
+    /// Waveform bars not yet played, and played.
+    static let waveform = NSColor(deviceRed: 0.30, green: 0.70, blue: 0.68, alpha: 1)
+    static let waveformPlayed = NSColor(deviceRed: 0.30, green: 0.58, blue: 1.00, alpha: 1)
     static let mark = NSColor(white: 1, alpha: 0.35)
     static let outline = NSColor(white: 0, alpha: 0.7)
 
     /// Five evenly spaced stops across the spectrogram's 90 dB window.
     static let stops: [[Double]] = [
-        [0.00, 0.00, 0.02],
-        [0.23, 0.06, 0.44],
-        [0.71, 0.21, 0.47],
-        [0.98, 0.55, 0.24],
-        [0.99, 0.99, 0.75]
+        [0.00, 0.00, 0.03],
+        [0.04, 0.12, 0.40],
+        [0.07, 0.38, 0.72],
+        [0.22, 0.76, 0.76],
+        [0.88, 1.00, 0.96]
     ]
 }
 
@@ -312,7 +315,6 @@ final class GlanceView: NSView {
     private func drawWaveform(_ lane: Lane, in row: NSRect, time: Double) {
         let columns = Int(row.width.rounded(.down))
         let slices = lane.lows.count
-        let accent = NSColor.controlAccentColor
         if columns > 0 && slices > 0 {
             let visibleSlices = Double(slices) / timeWindow.zoom
             let columnTime = timeWindow.span / Double(columns)
@@ -341,7 +343,7 @@ final class GlanceView: NSView {
                 let top = row.midY - CGFloat(high) * row.height / 2
                 let bottom = row.midY - CGFloat(low) * row.height / 2
                 fill(NSRect(x: x, y: top, width: 1, height: max(1, bottom - top)),
-                     bar < playedBars ? accent : Colour.lightGrey)
+                     bar < playedBars ? Colour.waveformPlayed : Colour.waveform)
             }
         }
         drawLaneName(lane.name, in: row)
