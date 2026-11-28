@@ -8,12 +8,12 @@ private struct Layout {
     let waveformRows: [NSRect]
     let spectrogramRows: [NSRect]
     let meterBars: [NSRect]
-    let dBStripX: CGFloat
+    let meterScale: NSRect
 
     init(bounds: NSRect, laneCount: Int) {
         let width = bounds.width
         let height = bounds.height
-        let plot = NSRect(x: 16, y: 64, width: max(1, width - 88), height: max(1, height - 104))
+        let plot = NSRect(x: 16, y: 64, width: max(1, width - 108), height: max(1, height - 104))
         let waveformHeight = max(0, (plot.height - 12) / 3)
         let waveform = NSRect(x: plot.minX, y: plot.minY, width: plot.width, height: waveformHeight)
         let spectrogramTop = waveform.maxY + 12
@@ -25,10 +25,10 @@ private struct Layout {
         waveformRows = Layout.split(waveform, count: laneCount, gap: 4)
         spectrogramRows = Layout.split(spectrogram, count: laneCount, gap: 6)
         // Each bar spans the whole meter column; a single lane uses the L position.
-        meterBars = [width - 42, width - 27].prefix(laneCount).map { (x: CGFloat) -> NSRect in
+        meterBars = [width - 62, width - 27].prefix(laneCount).map { (x: CGFloat) -> NSRect in
             return NSRect(x: x, y: plot.minY, width: 11, height: plot.height)
         }
-        dBStripX = width - 64
+        meterScale = NSRect(x: width - 51, y: plot.minY, width: 24, height: plot.height)
     }
 
     private static func split(_ area: NSRect, count: Int, gap: CGFloat) -> [NSRect] {
@@ -48,6 +48,8 @@ private enum Colour {
     static let waveform = NSColor(deviceRed: 0.30, green: 0.70, blue: 0.68, alpha: 1)
     static let waveformPlayed = NSColor(deviceRed: 0.30, green: 0.58, blue: 1.00, alpha: 1)
     static let mark = NSColor(white: 1, alpha: 0.35)
+    /// Waveform dBFS guide lines.
+    static let guide = NSColor(white: 1, alpha: 0.10)
     static let outline = NSColor(white: 0, alpha: 0.7)
 
     /// Five evenly spaced stops across the spectrogram's 90 dB window.
@@ -58,6 +60,58 @@ private enum Colour {
         [0.22, 0.76, 0.76],
         [0.88, 1.00, 0.96]
     ]
+}
+
+/// The waveform scale's marks, from the top of a row toward its middle.
+private let waveformMarks = [0, -1, -2, -3, -4, -6, -8, -10, -12, -15, -18, -24, -30, -40]
+/// The order in which the marks are offered a label.
+private let waveformLabelOrder = [0, -6, -12, -3, -18, -24, -30, -1, -2, -4, -8, -10, -15, -40]
+
+/// One label of the waveform scale: which mark, on which half of its row, and its centre.
+private struct ScaleLabel {
+    let dB: Int
+    let top: Bool
+    let centre: CGFloat
+}
+
+/// Where a waveform of this level reaches, above or below the middle of its row.
+private func waveformPosition(_ dB: Int, top: Bool, in row: NSRect) -> CGFloat {
+    // 0 dBFS is exactly the row's edge, whatever floating point makes of the middle.
+    if dB == 0 { return top ? row.minY : row.maxY }
+    let reach = CGFloat(pow(10, Double(dB) / 20)) * row.height / 2
+    return top ? row.midY - reach : row.midY + reach
+}
+
+/// The y of the 1 pt tick and guide line at a position.
+private func waveformLineY(_ position: CGFloat, in row: NSRect) -> CGFloat {
+    return min(position.rounded(), row.maxY - 1)
+}
+
+/// The labels of each row. All top halves are placed first, then the bottom halves
+/// take marks their row has not labelled yet. No two labels in any row come too close.
+private func waveformScaleLabels(rows: [NSRect]) -> [[ScaleLabel]] {
+    var labels = [[ScaleLabel]](repeating: [], count: rows.count)
+    var centres: [CGFloat] = []
+    for top in [true, false] {
+        for (i, row) in rows.enumerated() {
+            // Half a point of slack at the row's edge.
+            let lowest = top ? row.minY - 0.5 : row.midY + 5
+            let highest = top ? row.midY - 5 : row.maxY + 0.5
+            for dB in waveformLabelOrder {
+                if labels[i].contains(where: { $0.dB == dB }) { continue }
+                let centre = waveformPosition(dB, top: top, in: row)
+                if centre < lowest || centre > highest { continue }
+                if !centres.allSatisfy({ abs($0 - centre) >= 9 }) { continue }
+                labels[i].append(ScaleLabel(dB: dB, top: top, centre: centre))
+                centres.append(centre)
+            }
+        }
+    }
+    return labels
+}
+
+private func dBLabel(_ dB: Int) -> String {
+    return dB < 0 ? "\u{2212}\(-dB)" : "\(dB)"
 }
 
 /// RGB bytes for each stored level, for the window starting at `floorDB`.
@@ -247,6 +301,7 @@ final class GlanceView: NSView {
         }
         guard let data = data else { return }
         let layout = Layout(bounds: bounds, laneCount: data.lanes.count)
+        let scaleLabels = waveformScaleLabels(rows: layout.waveformRows)
         let time = playTime
         let duration = data.details.duration
         if follow && !isDragging && timeWindow.zoom > 1 && (isPlayingProvider?() ?? false) {
@@ -258,17 +313,18 @@ final class GlanceView: NSView {
         let backing = layout.waveformArea.insetBy(dx: 0, dy: -4)
         Colour.backing.setFill()
         NSBezierPath(roundedRect: backing, xRadius: 4, yRadius: 4).fill()
+        // Before the bars, so that they show only on the black.
+        drawWaveformGuides(rows: layout.waveformRows, labels: scaleLabels)
 
         for (i, lane) in data.lanes.enumerated() {
             drawWaveform(lane, in: layout.waveformRows[i], time: min(max(time, 0), duration))
             drawSpectrogram(lane, index: i, in: layout.spectrogramRows[i])
         }
-        for row in layout.waveformRows {
-            drawDBScale(beside: row, layout: layout)
-        }
+        drawWaveformScale(rows: layout.waveformRows, labels: scaleLabels, layout: layout)
         for (i, bar) in layout.meterBars.enumerated() {
             drawMeter(data.lanes[i].meter, in: bar, time: time)
         }
+        drawMeterScale(layout: layout, laneCount: data.lanes.count)
 
         if timeWindow.zoom > 1 {
             drawPositionBar(layout: layout)
@@ -444,23 +500,77 @@ final class GlanceView: NSView {
         drawOutlined(name, at: NSPoint(x: row.maxX - 4 - width, y: row.minY + 2), font: font)
     }
 
-    private func drawDBScale(beside row: NSRect, layout: Layout) {
-        let style = attributes(font: .systemFont(ofSize: 8), colour: .secondaryLabelColor,
-                               alignment: .right, lineBreak: .byClipping)
-        var previousLabelTop: CGFloat?
-        for dB in [0, -6, -12, -20, -40] {
-            let reach = CGFloat(pow(10, Double(dB) / 20)) * row.height / 2
-            let top = row.midY - reach
-            for y in [top, row.midY + reach] {
-                fill(NSRect(x: layout.plot.maxX, y: min(y.rounded(), row.maxY - 1), width: 3, height: 1),
-                     .secondaryLabelColor)
+    /// A faint line across each row at every labelled level but 0, on both halves.
+    private func drawWaveformGuides(rows: [NSRect], labels: [[ScaleLabel]]) {
+        for (i, row) in rows.enumerated() {
+            for label in labels[i] where label.dB != 0 {
+                for top in [true, false] {
+                    let y = waveformLineY(waveformPosition(label.dB, top: top, in: row), in: row)
+                    fill(NSRect(x: row.minX, y: y, width: row.width, height: 1), Colour.guide)
+                }
             }
-            let labelTop = top - 10
-            if let previous = previousLabelTop, labelTop - previous < 10 { continue }
-            let text = dB < 0 ? "\u{2212}\(-dB)" : "\(dB)"
-            (text as NSString).draw(in: NSRect(x: layout.dBStripX, y: labelTop, width: 20, height: 10),
-                                    withAttributes: style)
-            previousLabelTop = labelTop
+        }
+    }
+
+    /// Ticks and labels just right of the waveform rows.
+    private func drawWaveformScale(rows: [NSRect], labels: [[ScaleLabel]], layout: Layout) {
+        let style = attributes(font: .systemFont(ofSize: 8), colour: .secondaryLabelColor,
+                               lineBreak: .byClipping)
+        let x = layout.plot.maxX
+        for (i, row) in rows.enumerated() {
+            let labelled = waveformMarks.filter { (dB: Int) -> Bool in
+                return labels[i].contains { $0.dB == dB }
+            }
+            let others = waveformMarks.filter { !labelled.contains($0) }
+            for top in [true, false] {
+                var drawn: [CGFloat] = []    // tick positions on this half
+                for dB in labelled + others {
+                    let position = waveformPosition(dB, top: top, in: row)
+                    let isLabelled = labelled.contains(dB)
+                    // A short tick is left out where it would crowd the middle or another tick.
+                    if !isLabelled && (abs(position - row.midY) < 2
+                        || !drawn.allSatisfy({ abs($0 - position) >= 2 })) { continue }
+                    fill(NSRect(x: x, y: waveformLineY(position, in: row),
+                                width: isLabelled ? 4 : 2, height: 1), .secondaryLabelColor)
+                    drawn.append(position)
+                }
+            }
+            for label in labels[i] {
+                (dBLabel(label.dB) as NSString).draw(
+                    in: NSRect(x: x + 6, y: label.centre - 5, width: 20, height: 10), withAttributes: style)
+            }
+        }
+    }
+
+    /// 0 to -60 dBFS, linear in dB like the bars: ticks beside each bar, a label every 6 dB.
+    private func drawMeterScale(layout: Layout, laneCount: Int) {
+        let strip = layout.meterScale
+        let style = attributes(font: .systemFont(ofSize: 8), colour: .secondaryLabelColor,
+                               alignment: .center, lineBreak: .byClipping)
+        let perDB = strip.height / 60
+        var previousCentre: CGFloat?
+        for n in 0...60 {
+            let width: CGFloat
+            if n % 6 == 0 {
+                width = 4
+            } else if n % 3 == 0 {
+                width = 3
+            } else if perDB >= 3 {
+                width = 2
+            } else {
+                continue
+            }
+            let y = strip.minY + CGFloat(n) * perDB
+            let tickY = min(y.rounded(), strip.maxY - 1)
+            fill(NSRect(x: strip.minX, y: tickY, width: width, height: 1), .secondaryLabelColor)
+            if laneCount == 2 {
+                fill(NSRect(x: strip.maxX - width, y: tickY, width: width, height: 1), .secondaryLabelColor)
+            }
+            if n % 6 != 0 { continue }
+            if let previous = previousCentre, y - previous < 10 { continue }
+            (dBLabel(-n) as NSString).draw(
+                in: NSRect(x: strip.minX, y: y - 5, width: strip.width, height: 10), withAttributes: style)
+            previousCentre = y
         }
     }
 
