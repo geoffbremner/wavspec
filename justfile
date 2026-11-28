@@ -48,6 +48,10 @@ scout *ARGS:
 plan *ARGS:
     uv run adws/adw_plan.py --config {{config}} "$@"
 
+# build from a plan: just build specs/<plan>.md
+build *ARGS:
+    uv run adws/adw_build.py --config {{config}} "$@"
+
 # planner, builder, commit: just plan-build "add a /health endpoint"
 plan-build *ARGS:
     uv run adws/adw_plan_build.py --config {{config}} "$@"

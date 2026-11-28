@@ -1,0 +1,628 @@
+import AppKit
+
+/// Where everything goes, worked out from the view's size.
+private struct Layout {
+    let plot: NSRect
+    let waveformArea: NSRect
+    let spectrogramArea: NSRect
+    let waveformRows: [NSRect]
+    let spectrogramRows: [NSRect]
+    let meterBars: [NSRect]
+    let dBStripX: CGFloat
+
+    init(bounds: NSRect, laneCount: Int) {
+        let width = bounds.width
+        let height = bounds.height
+        let plot = NSRect(x: 16, y: 64, width: max(1, width - 88), height: max(1, height - 104))
+        let waveformHeight = max(0, (plot.height - 12) / 3)
+        let waveform = NSRect(x: plot.minX, y: plot.minY, width: plot.width, height: waveformHeight)
+        let spectrogramTop = waveform.maxY + 12
+        let spectrogram = NSRect(x: plot.minX, y: spectrogramTop, width: plot.width,
+                                 height: max(0, plot.maxY - spectrogramTop))
+        self.plot = plot
+        waveformArea = waveform
+        spectrogramArea = spectrogram
+        waveformRows = Layout.split(waveform, count: laneCount, gap: 4)
+        spectrogramRows = Layout.split(spectrogram, count: laneCount, gap: 6)
+        // Each bar spans the whole meter column; a single lane uses the L position.
+        meterBars = [width - 42, width - 27].prefix(laneCount).map { (x: CGFloat) -> NSRect in
+            return NSRect(x: x, y: plot.minY, width: 11, height: plot.height)
+        }
+        dBStripX = width - 64
+    }
+
+    private static func split(_ area: NSRect, count: Int, gap: CGFloat) -> [NSRect] {
+        let rowHeight = max(0, (area.height - gap * CGFloat(count - 1)) / CGFloat(count))
+        return (0..<count).map { (i: Int) -> NSRect in
+            return NSRect(x: area.minX, y: area.minY + CGFloat(i) * (rowHeight + gap),
+                          width: area.width, height: rowHeight)
+        }
+    }
+}
+
+private enum Colour {
+    static let surround = NSColor(white: 0.27, alpha: 1)
+    static let backing = NSColor.black
+    static let lightGrey = NSColor(white: 0.66, alpha: 1)
+    static let mark = NSColor(white: 1, alpha: 0.35)
+    static let outline = NSColor(white: 0, alpha: 0.7)
+
+    /// Five evenly spaced stops across the spectrogram's 90 dB window.
+    static let stops: [[Double]] = [
+        [0.00, 0.00, 0.02],
+        [0.23, 0.06, 0.44],
+        [0.71, 0.21, 0.47],
+        [0.98, 0.55, 0.24],
+        [0.99, 0.99, 0.75]
+    ]
+}
+
+/// RGB bytes for each stored level, for the window starting at `floorDB`.
+private func colourTable(floorDB: Double) -> [[UInt8]] {
+    return (0..<256).map { (byte: Int) -> [UInt8] in
+        let dB = -140 + Double(byte) / 255 * 140
+        let place = min(max((dB - floorDB) / 90, 0), 1) * 4
+        let index = min(3, Int(place))
+        let f = place - Double(index)
+        return (0..<3).map { (part: Int) -> UInt8 in
+            let value = Colour.stops[index][part] * (1 - f) + Colour.stops[index + 1][part] * f
+            return UInt8((value * 255).rounded())
+        }
+    }
+}
+
+/// `4×`, or `5.7×` when not within 0.05 of a whole number.
+func zoomLabel(_ zoom: Double) -> String {
+    return String(format: abs(zoom - zoom.rounded()) <= 0.05 ? "%.0f\u{00D7}" : "%.1f\u{00D7}", zoom)
+}
+
+/// The picture, or just its columns `firstColumn...lastColumn`, in colour.
+private func spectrogramImage(_ picture: SpectrogramPicture, table: [[UInt8]],
+                              firstColumn: Int = 0, lastColumn: Int? = nil) -> NSImage? {
+    let columns = (lastColumn ?? picture.columns - 1) - firstColumn + 1
+    let rows = SpectrogramPicture.rows
+    var pixels = [UInt8](repeating: 0, count: columns * rows * 3)
+    for row in 0..<rows {
+        for column in 0..<columns {
+            let colour = table[Int(picture.levels[row * picture.columns + firstColumn + column])]
+            let i = row * columns + column
+            pixels[i * 3] = colour[0]
+            pixels[i * 3 + 1] = colour[1]
+            pixels[i * 3 + 2] = colour[2]
+        }
+    }
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+          let image = CGImage(width: columns, height: rows, bitsPerComponent: 8, bitsPerPixel: 24,
+                              bytesPerRow: columns * 3, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                              provider: provider, decode: nil, shouldInterpolate: true,
+                              intent: .defaultIntent) else { return nil }
+    return NSImage(cgImage: image, size: NSSize(width: columns, height: rows))
+}
+
+private func fill(_ rect: NSRect, _ colour: NSColor) {
+    colour.setFill()
+    rect.fill(using: .sourceOver)
+}
+
+private func attributes(font: NSFont, colour: NSColor, alignment: NSTextAlignment = .left,
+                        lineBreak: NSLineBreakMode = .byWordWrapping) -> [NSAttributedString.Key: Any] {
+    let style = NSMutableParagraphStyle()
+    style.alignment = alignment
+    style.lineBreakMode = lineBreak
+    return [.font: font, .foregroundColor: colour, .paragraphStyle: style]
+}
+
+/// White text over a dark edge, readable over both dark and bright parts of a picture.
+private func drawOutlined(_ text: String, at point: NSPoint, font: NSFont) {
+    let string = text as NSString
+    let edge = attributes(font: font, colour: Colour.outline)
+    for dx in -1...1 {
+        for dy in -1...1 where dx != 0 || dy != 0 {
+            string.draw(at: NSPoint(x: point.x + CGFloat(dx), y: point.y + CGFloat(dy)), withAttributes: edge)
+        }
+    }
+    string.draw(at: point, withAttributes: attributes(font: font, colour: .white))
+}
+
+/// Which part of which pyramid level a cropped spectrogram image holds.
+private struct CropKey: Equatable {
+    let level: Int
+    let first: Int
+    let last: Int
+}
+
+/// The one custom view: all drawing, keys, clicks, scrolls and pinches.
+final class GlanceView: NSView {
+    static let defaultFloorDB = -120.0
+    static let floorRange: ClosedRange<Double> = -140.0 ... -80.0
+
+    private(set) var message: String?
+    private(set) var data: AudioData?
+    var scale = FrequencyScale.logarithmic {
+        didSet { rebuildImages() }
+    }
+    var floorDB = GlanceView.defaultFloorDB {
+        didSet { rebuildImages() }
+    }
+    /// Set by `--check` to hold the playhead still.
+    var fixedPlayTime: Double?
+
+    var timeProvider: (() -> Double)?
+    var isPlayingProvider: (() -> Bool)?
+    var onPlayPause: (() -> Void)?
+    var onSeek: ((Double) -> Void)?
+    var onScaleChanged: ((FrequencyScale) -> Void)?
+    var onFloorChanged: ((Double) -> Void)?
+    var onClose: (() -> Void)?
+
+    /// One picture per lane, remade only when the file, scale or floor changes.
+    private var images: [NSImage?] = []
+    private var table: [[UInt8]] = []
+    /// Per lane index, the last zoomed crop drawn. Emptied along with `images`.
+    private var crops: [Int: (key: CropKey, image: NSImage?)] = [:]
+
+    /// The part of the file shown. Not saved; every new file starts at 1×.
+    private var timeWindow = TimeWindow(duration: 1, frameCount: 1)
+    /// Whether a zoomed view scrolls with playback. Panning turns it off.
+    private var follow = true
+    private var isDragging = false
+
+    var zoom: Double {
+        return timeWindow.zoom
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        appearance = NSAppearance(named: .darkAqua)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override var isFlipped: Bool {
+        return true
+    }
+
+    override var acceptsFirstResponder: Bool {
+        return true
+    }
+
+    func showMessage(_ text: String) {
+        message = text
+        data = nil
+        rebuildImages()
+    }
+
+    func showData(_ newData: AudioData) {
+        message = nil
+        data = newData
+        timeWindow = TimeWindow(duration: newData.details.duration, frameCount: newData.details.frameCount)
+        follow = true
+        isDragging = false
+        rebuildImages()
+    }
+
+    /// Used by `--check` to draw a zoomed panel.
+    func setZoom(_ z: Double, centredOn time: Double) {
+        timeWindow.setZoom(z, anchorTime: time, anchorFraction: 0.5)
+        needsDisplay = true
+    }
+
+    private func rebuildImages() {
+        crops = [:]
+        if let data = data {
+            table = colourTable(floorDB: floorDB)
+            images = data.lanes.map { (lane: Lane) -> NSImage? in
+                return lane.pictures[scale].flatMap { spectrogramImage($0, table: table) }
+            }
+        } else {
+            images = []
+        }
+        needsDisplay = true
+    }
+
+    private var playTime: Double {
+        return fixedPlayTime ?? timeProvider?() ?? 0
+    }
+
+    // MARK: - Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Makes system colours come out dark, in a window and in --check alike.
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.drawContents()
+        }
+    }
+
+    private func drawContents() {
+        fill(bounds, Colour.surround)
+        if let message = message {
+            drawMessage(message)
+            return
+        }
+        guard let data = data else { return }
+        let layout = Layout(bounds: bounds, laneCount: data.lanes.count)
+        let time = playTime
+        let duration = data.details.duration
+        if follow && !isDragging && timeWindow.zoom > 1 && (isPlayingProvider?() ?? false) {
+            timeWindow.follow(playTime: time)
+        }
+
+        drawHeader(data)
+
+        let backing = layout.waveformArea.insetBy(dx: 0, dy: -4)
+        Colour.backing.setFill()
+        NSBezierPath(roundedRect: backing, xRadius: 4, yRadius: 4).fill()
+
+        for (i, lane) in data.lanes.enumerated() {
+            drawWaveform(lane, in: layout.waveformRows[i], time: min(max(time, 0), duration))
+            drawSpectrogram(lane, index: i, in: layout.spectrogramRows[i])
+        }
+        for row in layout.waveformRows {
+            drawDBScale(beside: row, layout: layout)
+        }
+        for (i, bar) in layout.meterBars.enumerated() {
+            drawMeter(data.lanes[i].meter, in: bar, time: time)
+        }
+
+        if timeWindow.zoom > 1 {
+            drawPositionBar(layout: layout)
+        }
+
+        let playTimeShown = min(max(time, 0), duration)
+        // At 1× the whole file is in the window, whatever rounding says about its ends.
+        if timeWindow.zoom == 1 || timeWindow.contains(playTimeShown) {
+            let fraction = min(max(timeWindow.fraction(of: playTimeShown), 0), 1)
+            let playheadX = (layout.plot.minX + layout.plot.width * CGFloat(fraction)).rounded()
+            fill(NSRect(x: playheadX, y: backing.minY, width: 1, height: backing.height), .white)
+            fill(NSRect(x: playheadX, y: layout.spectrogramArea.minY,
+                        width: 1, height: layout.spectrogramArea.height), .white)
+        }
+
+        drawFooter(played: time, duration: duration)
+    }
+
+    private func drawMessage(_ text: String) {
+        let style = attributes(font: .systemFont(ofSize: 13), colour: .secondaryLabelColor)
+        let width = max(1, bounds.width - 48)
+        let needed = (text as NSString).boundingRect(
+            with: NSSize(width: width, height: .greatestFiniteMagnitude),
+            options: .usesLineFragmentOrigin, attributes: style)
+        let height = needed.height.rounded(.up)
+        let box = NSRect(x: 24, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
+        (text as NSString).draw(in: box, withAttributes: style)
+    }
+
+    private func drawHeader(_ data: AudioData) {
+        let width = max(1, bounds.width - 32)
+        (data.url.lastPathComponent as NSString).draw(
+            in: NSRect(x: 16, y: 14, width: width, height: 20),
+            withAttributes: attributes(font: .systemFont(ofSize: 14, weight: .semibold), colour: .labelColor,
+                                       alignment: .center, lineBreak: .byTruncatingMiddle))
+        (data.details.detailsLine as NSString).draw(
+            in: NSRect(x: 16, y: 36, width: width, height: 16),
+            withAttributes: attributes(font: .systemFont(ofSize: 11), colour: .secondaryLabelColor,
+                                       alignment: .center, lineBreak: .byTruncatingTail))
+    }
+
+    /// One bar per point. The bars sit on a grid counted from time 0, so a bar keeps its
+    /// contents while the view scrolls and only moves by whole points.
+    private func drawWaveform(_ lane: Lane, in row: NSRect, time: Double) {
+        let columns = Int(row.width.rounded(.down))
+        let slices = lane.lows.count
+        let accent = NSColor.controlAccentColor
+        if columns > 0 && slices > 0 {
+            let visibleSlices = Double(slices) / timeWindow.zoom
+            let columnTime = timeWindow.span / Double(columns)
+            let firstBar = Int((timeWindow.start / columnTime).rounded(.down))
+            // A whole number of points: 0 or -1.
+            let shift = ((Double(firstBar) * columnTime - timeWindow.start) / columnTime).rounded()
+            let playedBars = Int((time / columnTime).rounded())
+            for k in 0...columns {
+                let bar = firstBar + k
+                let x = row.minX + CGFloat(k) + CGFloat(shift)
+                if x < row.minX || x >= row.minX + CGFloat(columns) { continue }
+                // Multiplied before dividing, so that at 1× this is exact.
+                var first = Int((Double(bar) * visibleSlices / Double(columns)).rounded(.down))
+                if first > slices - 1 { continue }
+                var last = Int((Double(bar + 1) * visibleSlices / Double(columns)).rounded(.down)) - 1
+                last = min(max(first, last), slices - 1)
+                first = max(first, 0)
+                var low: Float = 0
+                var high: Float = 0
+                for slice in first...last {
+                    low = min(low, lane.lows[slice])
+                    high = max(high, lane.highs[slice])
+                }
+                low = max(low, -1)
+                high = min(high, 1)
+                let top = row.midY - CGFloat(high) * row.height / 2
+                let bottom = row.midY - CGFloat(low) * row.height / 2
+                fill(NSRect(x: x, y: top, width: 1, height: max(1, bottom - top)),
+                     bar < playedBars ? accent : Colour.lightGrey)
+            }
+        }
+        drawLaneName(lane.name, in: row)
+    }
+
+    private func drawSpectrogram(_ lane: Lane, index: Int, in row: NSRect) {
+        guard let picture = lane.pictures[scale], row.height > 0 else { return }
+        if timeWindow.zoom == 1 {
+            // respectFlipped keeps row 0 at the top.
+            images[index]?.draw(in: row, from: .zero, operation: .copy, fraction: 1, respectFlipped: true,
+                                hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+        } else {
+            drawZoomedSpectrogram(lane, index: index, in: row)
+        }
+        drawMarks(picture, in: row)
+        drawLaneName(lane.name, in: row)
+    }
+
+    private func drawZoomedSpectrogram(_ lane: Lane, index: Int, in row: NSRect) {
+        guard let pyramid = lane.zoomPictures[scale], let detail = pyramid.first else { return }
+        // The finest level with no more than two visible columns per point.
+        let widest = 2 * Double(Int(row.width))
+        let level = pyramid.firstIndex { (picture: SpectrogramPicture) -> Bool in
+            return Double(picture.columns) / timeWindow.zoom <= widest
+        } ?? pyramid.count - 1
+        let picture = pyramid[level]
+
+        let secondsPerColumn = timeWindow.duration * pow(2, Double(level)) / Double(detail.columns)
+        let leftColumn = timeWindow.start / secondsPerColumn
+        let rightColumn = (timeWindow.start + timeWindow.span) / secondsPerColumn
+        let first = min(max(0, Int(leftColumn.rounded(.down))), picture.columns - 1)
+        let last = min(picture.columns - 1, max(first, Int(rightColumn.rounded(.up)) - 1))
+
+        let key = CropKey(level: level, first: first, last: last)
+        let image: NSImage?
+        if let cached = crops[index], cached.key == key {
+            image = cached.image
+        } else {
+            image = spectrogramImage(picture, table: table, firstColumn: first, lastColumn: last)
+            crops[index] = (key: key, image: image)
+        }
+        // The fractional source rect scrolls smoothly while the columns stay fixed in time.
+        let source = NSRect(x: CGFloat(leftColumn - Double(first)), y: 0,
+                            width: CGFloat(rightColumn - leftColumn), height: CGFloat(SpectrogramPicture.rows))
+        image?.draw(in: row, from: source, operation: .copy, fraction: 1, respectFlipped: true,
+                    hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+    }
+
+    /// Where the window sits in the file, in the gap above the spectrograms.
+    private func drawPositionBar(layout: Layout) {
+        let plot = layout.plot
+        let y = layout.waveformArea.maxY + 6
+        fill(NSRect(x: plot.minX, y: y, width: plot.width, height: 3), NSColor(white: 1, alpha: 0.15))
+        let left = plot.minX + plot.width * CGFloat(timeWindow.start / timeWindow.duration)
+        let right = plot.minX + plot.width * CGFloat((timeWindow.start + timeWindow.span) / timeWindow.duration)
+        let width = max(2, right - left)
+        fill(NSRect(x: min(left, plot.maxX - width), y: y, width: width, height: 3),
+             NSColor(white: 1, alpha: 0.6))
+    }
+
+    private func drawMarks(_ picture: SpectrogramPicture, in row: NSRect) {
+        let font = NSFont.systemFont(ofSize: 9, weight: .medium)
+        let highestTop = row.minY + 1
+        let lowestTop = row.maxY - 12
+        var placed: [CGFloat] = []    // label tops
+        var previousTopMark: CGFloat?
+
+        for mark in marks(scale: scale, lowest: picture.lowestHz, highest: picture.highestHz) {
+            let h = height(of: mark.hz, scale: scale, lowest: picture.lowestHz, highest: picture.highestHz)
+            let y = row.maxY - CGFloat(h) * row.height
+            let natural = y - 6
+            var labelTop = natural
+            var hasLabel = true
+            if mark.isTop {
+                labelTop = min(max(natural, highestTop), lowestTop)
+                if let previous = previousTopMark {
+                    labelTop = max(labelTop, previous + 10)
+                }
+                hasLabel = labelTop <= lowestTop
+            } else {
+                let fits = natural >= highestTop && natural <= lowestTop
+                    && placed.allSatisfy { abs($0 - natural) >= 10 }
+                if !fits { continue }
+            }
+            fill(NSRect(x: row.minX, y: min(y, row.maxY - 1), width: 5, height: 1), Colour.mark)
+            if hasLabel {
+                drawOutlined(markLabel(mark.hz), at: NSPoint(x: row.minX + 8, y: labelTop), font: font)
+                placed.append(labelTop)
+                if mark.isTop { previousTopMark = labelTop }
+            }
+        }
+    }
+
+    private func drawLaneName(_ name: String?, in row: NSRect) {
+        guard let name = name else { return }
+        let font = NSFont.systemFont(ofSize: 9, weight: .bold)
+        let width = (name as NSString).size(withAttributes: [.font: font]).width
+        drawOutlined(name, at: NSPoint(x: row.maxX - 4 - width, y: row.minY + 2), font: font)
+    }
+
+    private func drawDBScale(beside row: NSRect, layout: Layout) {
+        let style = attributes(font: .systemFont(ofSize: 8), colour: .secondaryLabelColor,
+                               alignment: .right, lineBreak: .byClipping)
+        var previousLabelTop: CGFloat?
+        for dB in [0, -6, -12, -20, -40] {
+            let reach = CGFloat(pow(10, Double(dB) / 20)) * row.height / 2
+            let top = row.midY - reach
+            for y in [top, row.midY + reach] {
+                fill(NSRect(x: layout.plot.maxX, y: min(y.rounded(), row.maxY - 1), width: 3, height: 1),
+                     .secondaryLabelColor)
+            }
+            let labelTop = top - 10
+            if let previous = previousLabelTop, labelTop - previous < 10 { continue }
+            let text = dB < 0 ? "\u{2212}\(-dB)" : "\(dB)"
+            (text as NSString).draw(in: NSRect(x: layout.dBStripX, y: labelTop, width: 20, height: 10),
+                                    withAttributes: style)
+            previousLabelTop = labelTop
+        }
+    }
+
+    private func drawMeter(_ table: MeterTable, in bar: NSRect, time: Double) {
+        let level = reading(table: table, time: time)
+        fill(bar, Colour.lightGrey)
+        let rmsHeight = CGFloat(meterHeight(dbfs(level.rms))) * bar.height
+        fill(NSRect(x: bar.minX, y: bar.maxY - rmsHeight, width: bar.width, height: rmsHeight),
+             .controlAccentColor)
+        let peakY = bar.maxY - CGFloat(meterHeight(dbfs(level.peak))) * bar.height
+        let tickTop = max(bar.minY, min(peakY - 1, bar.maxY - 2))
+        fill(NSRect(x: bar.minX, y: tickTop, width: bar.width, height: 2), .white)
+    }
+
+    private func drawFooter(played: Double, duration: Double) {
+        let style = attributes(font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                               colour: .secondaryLabelColor)
+        let y = bounds.height - 28
+        var times = "\(formatLength(played)) / \(formatLength(duration))"
+        if timeWindow.zoom > 1 {
+            times += "    " + zoomLabel(timeWindow.zoom)
+        }
+        (times as NSString).draw(at: NSPoint(x: 16, y: y), withAttributes: style)
+
+        let other = scale == .logarithmic ? "linear" : "log"
+        let keys = "Space: play    ← →: skip 5 s    ↑ ↓: sensitivity (\u{2212}\(Int(-floorDB)) dB)"
+            + "    L: \(other)"
+        // The longest hint that fits, if either does.
+        for hint in [keys + "    \u{2212} +: zoom    Esc: close", keys + "    Esc: close"] {
+            let width = (hint as NSString).size(withAttributes: style).width
+            if width + 140 < bounds.width {
+                (hint as NSString).draw(at: NSPoint(x: bounds.width - 16 - width, y: y), withAttributes: style)
+                break
+            }
+        }
+    }
+
+    // MARK: - Input
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 49: playOrPause()
+        case 123: skip(by: -5)
+        case 124: skip(by: 5)
+        case 24, 69: zoomFromKey(to: timeWindow.zoom * 2)    // = and keypad +
+        case 27, 78: zoomFromKey(to: timeWindow.zoom / 2)    // - and keypad -
+        case 29: zoomFromKey(to: 1)                      // 0
+        case 126: changeFloor(by: -10)
+        case 125: changeFloor(by: 10)
+        case 37:
+            scale = scale.toggled
+            onScaleChanged?(scale)
+        case 53: onClose?()
+        default:
+            super.keyDown(with: event)
+            return
+        }
+        needsDisplay = true
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onClose?()
+    }
+
+    private func changeFloor(by step: Double) {
+        let range = GlanceView.floorRange
+        floorDB = min(max(floorDB + step, range.lowerBound), range.upperBound)
+        onFloorChanged?(floorDB)
+    }
+
+    private func playOrPause() {
+        follow = true
+        onPlayPause?()
+        if isPlayingProvider?() ?? false {
+            reveal(playTime)
+        }
+    }
+
+    private func skip(by seconds: Double) {
+        follow = true
+        // The seek goes through `onSeek`, so the target is worked out here too.
+        let target = playTime + seconds
+        onSeek?(target)
+        reveal(min(max(target, 0), timeWindow.duration))
+    }
+
+    /// Centres the window on `time` if it is off screen.
+    private func reveal(_ time: Double) {
+        if !timeWindow.contains(time) {
+            timeWindow.centre(on: time)
+        }
+    }
+
+    /// Zooms around the playhead if it is on screen, else around the middle.
+    private func zoomFromKey(to zoom: Double) {
+        let time = playTime
+        if timeWindow.contains(time) {
+            timeWindow.setZoom(zoom, anchorTime: time, anchorFraction: timeWindow.fraction(of: time))
+        } else {
+            timeWindow.setZoom(zoom, anchorTime: timeWindow.time(atFraction: 0.5), anchorFraction: 0.5)
+        }
+    }
+
+    /// Zooms so that the time under the pointer stays there.
+    private func zoomAtPointer(to zoom: Double, event: NSEvent) {
+        guard let data = data else { return }
+        let x = convert(event.locationInWindow, from: nil).x
+        let plot = Layout(bounds: bounds, laneCount: data.lanes.count).plot
+        let fraction = min(max(Double((x - plot.minX) / plot.width), 0), 1)
+        timeWindow.setZoom(zoom, anchorTime: timeWindow.time(atFraction: fraction), anchorFraction: fraction)
+        needsDisplay = true
+    }
+
+    override func magnify(with event: NSEvent) {
+        zoomAtPointer(to: timeWindow.zoom * (1 + Double(event.magnification)), event: event)
+    }
+
+    /// With Command, zooms at the pointer. Without, pans a zoomed view.
+    override func scrollWheel(with event: NSEvent) {
+        guard let data = data else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let precise = event.hasPreciseScrollingDeltas
+        if event.modifierFlags.contains(.command) {
+            let rate = precise ? 0.01 : 0.1
+            zoomAtPointer(to: timeWindow.zoom * exp(Double(event.scrollingDeltaY) * rate), event: event)
+            return
+        }
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+        var delta = abs(dx) >= abs(dy) ? dx : dy
+        if !precise { delta *= 10 }
+        // Events with no movement must not stop the follow.
+        guard timeWindow.zoom > 1, delta != 0 else { return }
+        let plot = Layout(bounds: bounds, laneCount: data.lanes.count).plot
+        // The audio moves with the fingers.
+        timeWindow.pan(bySeconds: -Double(delta / plot.width) * timeWindow.span)
+        follow = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isDragging = true
+        seek(to: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        seek(to: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        isDragging = false
+        follow = true
+        needsDisplay = true
+    }
+
+    /// Only the horizontal position counts, anywhere in the view.
+    private func seek(to event: NSEvent) {
+        guard let data = data else { return }
+        let x = convert(event.locationInWindow, from: nil).x
+        let plot = Layout(bounds: bounds, laneCount: data.lanes.count).plot
+        let time = timeWindow.time(atFraction: Double((x - plot.minX) / plot.width))
+        onSeek?(min(max(time, 0), data.details.duration))
+        needsDisplay = true
+    }
+}

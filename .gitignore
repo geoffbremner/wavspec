@@ -1,4 +1,4 @@
-Spec Drop/
+.DS_Store
 
 # sssf runtime
 adws/adw_data/sessions/
@@ -7,3 +7,6 @@ adws/adw_data/sssf.db*
 __pycache__/
 *.pyc
 node_modules/
+
+# build output
+build/
