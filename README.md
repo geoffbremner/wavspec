@@ -19,6 +19,12 @@ Needs macOS 15 or later and Apple's Command Line Tools (`xcode-select --install`
 
 Reference for working on WavSpec, written for coding agents and readable by people.
 
+### Loading
+
+The panel appears and playback starts as soon as the file is open. The waveform, spectrogram and meters
+follow in a fraction of a second. The loudness values (`…` until then) and the full zoom detail (a view
+zoomed before then is softer) arrive later, about a second later for a four-minute file.
+
 ### Source of truth
 
 `product-spec.md` defines behaviour and layout, including the numbers, colours and build. Change it
@@ -89,7 +95,10 @@ The binary is `build/WavSpec.app/Contents/MacOS/WavSpec`.
     WavSpec --icon <folder>                   # write the ten .iconset PNGs
 
 `--check` also draws the panel zoomed to 8× (less for very short files) into `<png>-zoom.png`,
-named without the first file's extension, and prints how long the read took.
+named without the first file's extension. Two more PNGs, named the same way, show the panel while it
+loads: `<png>-opening.png` (just after the file opens) and `<png>-pending-zoom.png` (zoomed, before the
+zoom detail and loudness arrive). The `read:` line gives the time until the panel has pictures, and the
+`deferred:` line the time the later work took.
 
 `--check` prints the read details and read time, waveform and spectrogram figures for each lane, the
 meter readings, the loudness values and the playback result. It exits 0 only if it found sound and playback ran. A failed
@@ -105,7 +114,7 @@ Test files (T1-T8): `python3 tests/make_test_audio.py build/test-audio`.
 | `Sources/AppDelegate.swift` | Menu-bar item, hotkey, what Option-Space does |
 | `Sources/Hotkey.swift` | The system-wide hotkey |
 | `Sources/FinderSelection.swift` | Asks Finder for the selected file |
-| `Sources/AudioReader.swift` | The model, and one read of a file into per-lane data |
+| `Sources/AudioReader.swift` | The model; opening a file, the display read (waveform, overview spectrograms, meters) and the deferred read (zoom detail, loudness) |
 | `Sources/Spectrum.swift` | Spectrogram transform, row tables, frequency marks |
 | `Sources/Meter.swift` | RMS and block-peak tables, the once-a-second readout values, the readout text, and the clip indicator's strength |
 | `Sources/Loudness.swift` | Integrated loudness (BS.1770-4) and loudness range (EBU Tech 3342) for the whole file |

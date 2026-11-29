@@ -73,37 +73,61 @@ final class SpectrogramPicture {
     }
 }
 
+/// What the panel knows as soon as the file is open: enough for the header, footer, layout and seeking.
+struct OpenedFile {
+    let url: URL
+    let details: AudioDetails
+    /// One per lane: "L"/"R" for two channels, else a single nil.
+    let laneNames: [String?]
+}
+
+/// What one lane shows at first.
 final class Lane {
     let name: String?
     let lows: [Float]
     let highs: [Float]
+    /// The overview pictures, drawn at 1×.
     let pictures: [FrequencyScale: SpectrogramPicture]
-    /// Per scale, the pyramid zoomed views draw from. Index 0 is the detail picture.
-    let zoomPictures: [FrequencyScale: [SpectrogramPicture]]
     let meter: MeterTable
 
     init(name: String?, lows: [Float], highs: [Float],
-         pictures: [FrequencyScale: SpectrogramPicture],
-         zoomPictures: [FrequencyScale: [SpectrogramPicture]], meter: MeterTable) {
+         pictures: [FrequencyScale: SpectrogramPicture], meter: MeterTable) {
         self.name = name
         self.lows = lows
         self.highs = highs
         self.pictures = pictures
-        self.zoomPictures = zoomPictures
         self.meter = meter
     }
 }
 
+/// The result of the display read: everything needed to draw the plots and meters.
 final class AudioData {
-    let url: URL
-    let details: AudioDetails
+    let file: OpenedFile
     let lanes: [Lane]
+
+    var url: URL {
+        return file.url
+    }
+
+    var details: AudioDetails {
+        return file.details
+    }
+
+    init(file: OpenedFile, lanes: [Lane]) {
+        self.file = file
+        self.lanes = lanes
+    }
+}
+
+/// What is filled in after the panel is already showing the file.
+final class DeferredData {
+    /// Per lane index, per scale, the pyramid zoomed views draw from. Index 0 is the detail picture.
+    let zoomPictures: [[FrequencyScale: [SpectrogramPicture]]]
+    /// The whole file's.
     let loudness: Loudness
 
-    init(url: URL, details: AudioDetails, lanes: [Lane], loudness: Loudness) {
-        self.url = url
-        self.details = details
-        self.lanes = lanes
+    init(zoomPictures: [[FrequencyScale: [SpectrogramPicture]]], loudness: Loudness) {
+        self.zoomPictures = zoomPictures
         self.loudness = loudness
     }
 }
@@ -116,6 +140,27 @@ struct ReadError: LocalizedError {
     }
 
     static let noAudio = ReadError(reason: "The file has no audio in it.")
+}
+
+/// Thrown by a read that was told to stop. Nothing is shown for it.
+struct ReadCancelled: Error {}
+
+/// Shared between the main thread and a background read. Cancelling makes the read stop at the next chunk.
+final class ReadTicket {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        cancelled = true
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
 }
 
 // MARK: - Waveform
@@ -165,36 +210,22 @@ private struct WaveformBuilder {
 
 // MARK: - Reading
 
-/// Everything built for one lane while the file streams past.
-private final class LaneBuilder {
-    let name: String?
-    let channelIndices: [Int]
-    private var waveform: WaveformBuilder
-    private let overview: SpectrogramBuilder
-    /// Missing when it would be the same picture as the overview.
-    private let detail: SpectrogramBuilder?
-    private let meter: MeterBuilder
+/// One lane's channels averaged to one, a chunk at a time.
+private final class LaneMixer {
+    private let channelIndices: [Int]
     private var mono: [Float]
 
-    init(name: String?, channelIndices: [Int], frameCount: Int, sampleRate: Double, chunk: Int) {
-        self.name = name
+    init(channelIndices: [Int], chunk: Int) {
         self.channelIndices = channelIndices
-        waveform = WaveformBuilder(frameCount: frameCount)
-        let overviewColumns = SpectrogramBuilder.overviewColumns(frameCount: frameCount)
-        let detailColumns = SpectrogramBuilder.detailColumns(frameCount: frameCount)
-        overview = SpectrogramBuilder(frameCount: frameCount, sampleRate: sampleRate, columns: overviewColumns)
-        detail = detailColumns == overviewColumns
-            ? nil
-            : SpectrogramBuilder(frameCount: frameCount, sampleRate: sampleRate, columns: detailColumns)
-        meter = MeterBuilder(sampleRate: sampleRate, frameCount: frameCount)
         mono = [Float](repeating: 0, count: chunk)
     }
 
-    func append(data: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, position: Int) {
-        let channels: [UnsafePointer<Float>] = channelIndices.map { UnsafePointer(data[$0]) }
-        waveform.append(channels: channels, count: count, position: position)
+    func channels(of data: UnsafePointer<UnsafeMutablePointer<Float>>) -> [UnsafePointer<Float>] {
+        return channelIndices.map { UnsafePointer(data[$0]) }
+    }
 
-        // The lane's channels averaged to one.
+    /// Calls `body` with the `count` mixed samples.
+    func mix(_ channels: [UnsafePointer<Float>], count: Int, _ body: (UnsafePointer<Float>) -> Void) {
         let length = vDSP_Length(count)
         mono.withUnsafeMutableBufferPointer { (buffer: inout UnsafeMutableBufferPointer<Float>) -> Void in
             let out = buffer.baseAddress!
@@ -208,71 +239,94 @@ private final class LaneBuilder {
             }
         }
         mono.withUnsafeBufferPointer { (buffer: UnsafeBufferPointer<Float>) -> Void in
-            overview.append(buffer.baseAddress!, count: count)
-            detail?.append(buffer.baseAddress!, count: count)
-            meter.append(buffer.baseAddress!, count: count)
+            body(buffer.baseAddress!)
+        }
+    }
+}
+
+/// What the display read builds for one lane while the file streams past.
+private final class DisplayLaneBuilder {
+    private let name: String?
+    private let mixer: LaneMixer
+    private var waveform: WaveformBuilder
+    private let overview: SpectrogramBuilder
+    private let meter: MeterBuilder
+
+    init(name: String?, channelIndices: [Int], frameCount: Int, sampleRate: Double, chunk: Int) {
+        self.name = name
+        mixer = LaneMixer(channelIndices: channelIndices, chunk: chunk)
+        waveform = WaveformBuilder(frameCount: frameCount)
+        overview = SpectrogramBuilder(frameCount: frameCount, sampleRate: sampleRate,
+                                      columns: SpectrogramBuilder.overviewColumns(frameCount: frameCount))
+        meter = MeterBuilder(sampleRate: sampleRate, frameCount: frameCount)
+    }
+
+    func append(data: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, position: Int) {
+        let channels = mixer.channels(of: data)
+        waveform.append(channels: channels, count: count, position: position)
+        mixer.mix(channels, count: count) { (mono: UnsafePointer<Float>) -> Void in
+            overview.append(mono, count: count)
+            meter.append(mono, count: count)
         }
     }
 
     func finish() -> Lane {
         let wave = waveform.finish()
-        let overviewPictures = overview.finish()
-        let detailPictures = detail?.finish() ?? overviewPictures
-        let zoomPictures = detailPictures.mapValues { (picture: SpectrogramPicture) -> [SpectrogramPicture] in
-            return pooledPyramid(picture)
-        }
-        return Lane(name: name, lows: wave.lows, highs: wave.highs, pictures: overviewPictures,
-                    zoomPictures: zoomPictures, meter: meter.finish())
+        return Lane(name: name, lows: wave.lows, highs: wave.highs, pictures: overview.finish(),
+                    meter: meter.finish())
     }
 }
 
+/// What the deferred read builds for one lane: the pictures zoomed views are made from.
+private final class DetailLaneBuilder {
+    private let mixer: LaneMixer
+    private let overviewPictures: [FrequencyScale: SpectrogramPicture]
+    /// Missing when it would be the same picture as the overview.
+    private let detail: SpectrogramBuilder?
+
+    init(lane: Lane, channelIndices: [Int], frameCount: Int, sampleRate: Double, chunk: Int) {
+        mixer = LaneMixer(channelIndices: channelIndices, chunk: chunk)
+        overviewPictures = lane.pictures
+        let detailColumns = SpectrogramBuilder.detailColumns(frameCount: frameCount)
+        detail = detailColumns == SpectrogramBuilder.overviewColumns(frameCount: frameCount)
+            ? nil
+            : SpectrogramBuilder(frameCount: frameCount, sampleRate: sampleRate, columns: detailColumns)
+    }
+
+    func append(data: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int) {
+        guard let detail = detail else { return }
+        mixer.mix(mixer.channels(of: data), count: count) { (mono: UnsafePointer<Float>) -> Void in
+            detail.append(mono, count: count)
+        }
+    }
+
+    func finish() -> [FrequencyScale: [SpectrogramPicture]] {
+        let detailPictures = detail?.finish() ?? overviewPictures
+        return detailPictures.mapValues { (picture: SpectrogramPicture) -> [SpectrogramPicture] in
+            return pooledPyramid(picture)
+        }
+    }
+}
+
+/// A file is read in up to three steps: `open`, then `readDisplay`, then `readDeferred`.
 enum AudioReader {
     private static let chunkFrames = 65536
 
-    /// Reads the file once, start to end, in chunks.
-    static func read(_ url: URL) throws -> AudioData {
+    /// Two channels are shown apart. Anything else is one lane of all the channels.
+    private static func laneLayout(channelCount: Int) -> [(name: String?, channels: [Int])] {
+        return channelCount == 2
+            ? [(name: "L", channels: [0]), (name: "R", channels: [1])]
+            : [(name: nil, channels: Array(0..<channelCount))]
+    }
+
+    /// Opens the file for its details. No audio is decoded.
+    static func open(_ url: URL) throws -> OpenedFile {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let frameCount = Int(file.length)
         let sampleRate = format.sampleRate
         let channelCount = Int(format.channelCount)
         if frameCount <= 0 || sampleRate <= 0 || channelCount <= 0 {
-            throw ReadError.noAudio
-        }
-
-        let layout: [(String?, [Int])] = channelCount == 2
-            ? [("L", [0]), ("R", [1])]
-            : [(nil, Array(0..<channelCount))]
-        let builders = layout.map { entry -> LaneBuilder in
-            return LaneBuilder(name: entry.0, channelIndices: entry.1, frameCount: frameCount,
-                               sampleRate: sampleRate, chunk: chunkFrames)
-        }
-
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
-                                            frameCapacity: AVAudioFrameCount(chunkFrames)) else {
-            throw ReadError(reason: "There is not enough memory to read the file.")
-        }
-        // Measured on the file's own channels: a lane's average would give the wrong loudness.
-        let loudness = LoudnessBuilder(sampleRate: sampleRate, frameCount: frameCount,
-                                       weights: loudnessWeights(channelCount: channelCount))
-        var position = 0
-        while position < frameCount {
-            do {
-                try file.read(into: buffer, frameCount: AVAudioFrameCount(chunkFrames))
-            } catch {
-                // Some compressed files report more frames than they hold.
-                if position == 0 { throw error }
-                break
-            }
-            let count = min(Int(buffer.frameLength), frameCount - position)
-            guard count > 0, let data = buffer.floatChannelData else { break }
-            for builder in builders {
-                builder.append(data: data, count: count, position: position)
-            }
-            loudness.append(data, count: count)
-            position += count
-        }
-        if position == 0 {
             throw ReadError.noAudio
         }
 
@@ -285,7 +339,78 @@ enum AudioReader {
             bitDepth: isPCM && own.mBitsPerChannel > 0 ? Int(own.mBitsPerChannel) : nil,
             isFloat: isPCM && (own.mFormatFlags & kAudioFormatFlagIsFloat) != 0,
             kind: url.pathExtension.isEmpty ? nil : url.pathExtension.uppercased())
-        return AudioData(url: url, details: details, lanes: builders.map { $0.finish() },
-                         loudness: loudness.finish())
+        let names = laneLayout(channelCount: channelCount).map { $0.name }
+        return OpenedFile(url: url, details: details, laneNames: names)
+    }
+
+    /// Reads the file once for the waveform, the overview spectrograms and the meters.
+    static func readDisplay(_ file: OpenedFile, ticket: ReadTicket?) throws -> AudioData {
+        let details = file.details
+        let builders = laneLayout(channelCount: details.channelCount).map { entry -> DisplayLaneBuilder in
+            return DisplayLaneBuilder(name: entry.name, channelIndices: entry.channels,
+                                      frameCount: details.frameCount, sampleRate: details.sampleRate,
+                                      chunk: chunkFrames)
+        }
+        try stream(file, ticket: ticket) { data, count, position in
+            for builder in builders {
+                builder.append(data: data, count: count, position: position)
+            }
+        }
+        return AudioData(file: file, lanes: builders.map { $0.finish() })
+    }
+
+    /// Reads the file again for what can wait: the zoom detail and the loudness.
+    static func readDeferred(_ data: AudioData, ticket: ReadTicket?) throws -> DeferredData {
+        let details = data.details
+        let layout = laneLayout(channelCount: details.channelCount)
+        let builders = zip(data.lanes, layout).map { pair -> DetailLaneBuilder in
+            return DetailLaneBuilder(lane: pair.0, channelIndices: pair.1.channels,
+                                     frameCount: details.frameCount, sampleRate: details.sampleRate,
+                                     chunk: chunkFrames)
+        }
+        // Measured on the file's own channels: a lane's average would give the wrong loudness.
+        let loudness = LoudnessBuilder(sampleRate: details.sampleRate, frameCount: details.frameCount,
+                                       weights: loudnessWeights(channelCount: details.channelCount))
+        try stream(data.file, ticket: ticket) { samples, count, _ in
+            for builder in builders {
+                builder.append(data: samples, count: count)
+            }
+            loudness.append(samples, count: count)
+        }
+        return DeferredData(zoomPictures: builders.map { $0.finish() }, loudness: loudness.finish())
+    }
+
+    /// Reads the file once, start to end, in chunks.
+    private static func stream(_ opened: OpenedFile, ticket: ReadTicket?,
+                               _ body: (UnsafePointer<UnsafeMutablePointer<Float>>, Int, Int) -> Void) throws {
+        let file = try AVAudioFile(forReading: opened.url)
+        let frameCount = opened.details.frameCount
+        // The file may have been replaced since it was opened, and the builders are sized for what it was.
+        let format = file.processingFormat
+        if Int(format.channelCount) != opened.details.channelCount {
+            throw ReadError(reason: "The file changed while it was being read.")
+        }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(chunkFrames)) else {
+            throw ReadError(reason: "There is not enough memory to read the file.")
+        }
+        var position = 0
+        while position < frameCount {
+            if ticket?.isCancelled ?? false { throw ReadCancelled() }
+            do {
+                try file.read(into: buffer, frameCount: AVAudioFrameCount(chunkFrames))
+            } catch {
+                // Some compressed files report more frames than they hold.
+                if position == 0 { throw error }
+                break
+            }
+            let count = min(Int(buffer.frameLength), frameCount - position)
+            guard count > 0, let data = buffer.floatChannelData else { break }
+            body(data, count, position)
+            position += count
+        }
+        if position == 0 {
+            throw ReadError.noAudio
+        }
     }
 }

@@ -6,22 +6,36 @@ enum Checks {
         _ = NSApplication.shared
         let url = URL(fileURLWithPath: audio)
 
+        // The time until the panel has pictures: opening and the display read.
+        let opened: OpenedFile
         let data: AudioData
         let readStarted = Date()
         do {
-            data = try AudioReader.read(url)
+            opened = try AudioReader.open(url)
+            data = try AudioReader.readDisplay(opened, ticket: nil)
         } catch {
             print("FAIL read: \(error.localizedDescription)")
             return 1
         }
-        let readMilliseconds = Int((Date().timeIntervalSince(readStarted) * 1000).rounded())
+        let readMilliseconds = milliseconds(since: readStarted)
         print("read: \(data.details.detailsLine), \(data.lanes.count) lane(s), \(readMilliseconds) ms")
+
+        let deferred: DeferredData
+        let deferredStarted = Date()
+        do {
+            deferred = try AudioReader.readDeferred(data, ticket: nil)
+        } catch {
+            print("FAIL read: \(error.localizedDescription)")
+            return 1
+        }
+        print("deferred: zoom detail and loudness, \(milliseconds(since: deferredStarted)) ms")
 
         var heardSomething = false
         var sawSomething = false
-        for lane in data.lanes {
+        for (i, lane) in data.lanes.enumerated() {
             let loudest = max(lane.highs.max() ?? 0, -(lane.lows.min() ?? 0))
-            guard let picture = lane.pictures[scale], let pyramid = lane.zoomPictures[scale] else { continue }
+            guard let picture = lane.pictures[scale],
+                  let pyramid = deferred.zoomPictures[i][scale] else { continue }
             let strongest = picture.levels.max() ?? 0
             let strongestDB = Int((Double(strongest) / 255 * 140 - 140).rounded())
             if loudest > 0 { heardSomething = true }
@@ -45,8 +59,8 @@ enum Checks {
                     + "clip \(clip)")
         }
 
-        print("loudness: integrated \(integratedText(data.loudness.integrated)) LUFS, "
-                + "range \(rangeText(data.loudness.range)) LU")
+        print("loudness: integrated \(integratedText(deferred.loudness.integrated)) LUFS, "
+                + "range \(rangeText(deferred.loudness.range)) LU")
 
         let player: Player
         do {
@@ -66,18 +80,37 @@ enum Checks {
         view.scale = scale
         view.floorDB = GlanceView.defaultFloorDB
         view.fixedPlayTime = data.details.duration / 3
+        // The panel as it fills in: just opened, then zoomed before the deferred read is done.
+        let base = (png as NSString).deletingPathExtension
+        view.showFile(opened)
+        let openingPNG = base + "-opening.png"
+        if !writePNG(of: view, to: openingPNG) { return 1 }
+        print("draw: \(openingPNG)")
+
         view.showData(data)
+        view.setZoom(8, centredOn: data.details.duration / 3)
+        let pendingPNG = base + "-pending-zoom.png"
+        if !writePNG(of: view, to: pendingPNG) { return 1 }
+        print("draw: \(pendingPNG) (zoom \(zoomLabel(view.zoom)))")
+
+        // The finished panel.
+        view.setZoom(1, centredOn: data.details.duration / 3)
+        view.showDeferred(deferred)
         if !writePNG(of: view, to: png) { return 1 }
         print("draw: \(png)")
 
         // The same panel zoomed in, around the playhead.
         view.setZoom(8, centredOn: data.details.duration / 3)
-        let zoomedPNG = (png as NSString).deletingPathExtension + "-zoom.png"
+        let zoomedPNG = base + "-zoom.png"
         if !writePNG(of: view, to: zoomedPNG) { return 1 }
         print("draw: \(zoomedPNG) (zoom \(zoomLabel(view.zoom)))")
 
         let moved = reached > 0 || data.details.duration < 0.6
         return heardSomething && sawSomething && started && moved ? 0 : 1
+    }
+
+    private static func milliseconds(since start: Date) -> Int {
+        return Int((Date().timeIntervalSince(start) * 1000).rounded())
     }
 
     /// Draws the view into a PNG file. Prints why if it can't.

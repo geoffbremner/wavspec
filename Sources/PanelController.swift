@@ -19,6 +19,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var timer: Timer?
     /// Raised whenever what the panel shows changes, so a slow read can't replace something newer.
     private var generation = 0
+    /// Stops the background reads of the file last asked for.
+    private var ticket: ReadTicket?
     private var isClosing = false
     private(set) var shownURL: URL?
 
@@ -26,9 +28,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         return panel?.isVisible ?? false
     }
 
+    /// Shows the file in three steps: the panel and playback as soon as it is open, then the plots
+    /// and meters, then the zoom detail and loudness.
     func open(_ url: URL) {
-        generation += 1
+        abandonReading()
         let wanted = generation
+        let ticket = ReadTicket()
+        self.ticket = ticket
         stopPlayback()
         shownURL = url
         let view = preparedView()
@@ -36,20 +42,26 @@ final class PanelController: NSObject, NSWindowDelegate {
         show()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result<AudioData, Error> { try AudioReader.read(url) }
-            DispatchQueue.main.async {
-                guard let self = self, self.generation == wanted else { return }
-                self.finishOpening(url, result: result)
-            }
+            let opened = Result<OpenedFile, Error> { try AudioReader.open(url) }
+            DispatchQueue.main.async { self?.finishOpening(url, result: opened, wanted: wanted) }
+            guard case .success(let file) = opened, !ticket.isCancelled else { return }
+
+            let display = Result<AudioData, Error> { try AudioReader.readDisplay(file, ticket: ticket) }
+            DispatchQueue.main.async { self?.finishDisplay(url, result: display, wanted: wanted) }
+            guard case .success(let data) = display, !ticket.isCancelled else { return }
+
+            let deferred = Result<DeferredData, Error> { try AudioReader.readDeferred(data, ticket: ticket) }
+            DispatchQueue.main.async { self?.finishDeferred(result: deferred, wanted: wanted) }
         }
     }
 
-    private func finishOpening(_ url: URL, result: Result<AudioData, Error>) {
+    private func finishOpening(_ url: URL, result: Result<OpenedFile, Error>, wanted: Int) {
+        guard generation == wanted else { return }
         do {
-            let data = try result.get()
+            let file = try result.get()
             let player = try Player(url: url)
             self.player = player
-            view?.showData(data)
+            view?.showFile(file)
             player.play()
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
                 self?.view?.needsDisplay = true
@@ -57,12 +69,41 @@ final class PanelController: NSObject, NSWindowDelegate {
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } catch {
-            view?.showMessage("Can't open \(url.lastPathComponent).\n\(error.localizedDescription)")
+            fail(url, error: error)
         }
     }
 
-    func showMessage(_ text: String) {
+    private func finishDisplay(_ url: URL, result: Result<AudioData, Error>, wanted: Int) {
+        guard generation == wanted else { return }
+        do {
+            view?.showData(try result.get())
+        } catch {
+            stopPlayback()
+            fail(url, error: error)
+        }
+    }
+
+    private func finishDeferred(result: Result<DeferredData, Error>, wanted: Int) {
+        // On failure the placeholders stay: the rest of the panel is still good.
+        guard generation == wanted, case .success(let deferred) = result else { return }
+        view?.showDeferred(deferred)
+    }
+
+    private func fail(_ url: URL, error: Error) {
+        // Later results for this file must not replace the message.
+        abandonReading()
+        view?.showMessage("Can't open \(url.lastPathComponent).\n\(error.localizedDescription)")
+    }
+
+    /// Stops any reads still running and drops whatever they have yet to deliver.
+    private func abandonReading() {
         generation += 1
+        ticket?.cancel()
+        ticket = nil
+    }
+
+    func showMessage(_ text: String) {
+        abandonReading()
         stopPlayback()
         shownURL = nil
         preparedView().showMessage(text)
@@ -73,7 +114,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if isClosing { return }
         isClosing = true
         defer { isClosing = false }
-        generation += 1
+        abandonReading()
         stopPlayback()
         shownURL = nil
         if let panel = panel, panel.isVisible {

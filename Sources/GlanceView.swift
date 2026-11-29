@@ -213,7 +213,12 @@ final class GlanceView: NSView {
     static let floorRange: ClosedRange<Double> = -140.0 ... -80.0
 
     private(set) var message: String?
+    /// The file shown, from the moment it is open.
+    private(set) var file: OpenedFile?
+    /// Its plots and meters. Missing until the display read is done.
     private(set) var data: AudioData?
+    /// Its zoom detail and loudness. Missing until the deferred read is done.
+    private(set) var deferred: DeferredData?
     var scale = FrequencyScale.logarithmic {
         didSet { rebuildImages() }
     }
@@ -266,17 +271,35 @@ final class GlanceView: NSView {
 
     func showMessage(_ text: String) {
         message = text
+        file = nil
         data = nil
+        deferred = nil
         rebuildImages()
     }
 
-    func showData(_ newData: AudioData) {
+    /// A newly opened file, before anything has been read from it. It starts at 1×.
+    func showFile(_ newFile: OpenedFile) {
         message = nil
-        data = newData
-        timeWindow = TimeWindow(duration: newData.details.duration, frameCount: newData.details.frameCount)
+        file = newFile
+        data = nil
+        deferred = nil
+        timeWindow = TimeWindow(duration: newFile.details.duration, frameCount: newFile.details.frameCount)
         follow = true
         isDragging = false
         rebuildImages()
+    }
+
+    /// The plots and meters of the file shown. The user may have zoomed already, so the window stays.
+    func showData(_ newData: AudioData) {
+        data = newData
+        rebuildImages()
+    }
+
+    func showDeferred(_ newDeferred: DeferredData) {
+        deferred = newDeferred
+        // Crops made from the overview give way to ones from the detail.
+        crops = [:]
+        needsDisplay = true
     }
 
     /// Used by `--check` to draw a zoomed panel.
@@ -317,18 +340,45 @@ final class GlanceView: NSView {
             drawMessage(message)
             return
         }
-        guard let data = data else { return }
-        let layout = Layout(bounds: bounds, laneCount: data.lanes.count)
-        let scaleLabels = waveformScaleLabels(rows: layout.waveformRows)
+        guard let file = file else { return }
+        let laneCount = file.laneNames.count
+        let layout = Layout(bounds: bounds, laneCount: laneCount)
         let time = playTime
-        let duration = data.details.duration
+        let duration = file.details.duration
         if follow && !isDragging && timeWindow.zoom > 1 && (isPlayingProvider?() ?? false) {
             timeWindow.follow(playTime: time)
         }
 
-        drawHeader(data)
+        drawHeader(file)
 
         let backing = layout.waveformArea.insetBy(dx: 0, dy: -4)
+        if let data = data {
+            drawPlots(data, layout: layout, backing: backing, time: time, duration: duration)
+        } else {
+            drawPendingPlots(layout: layout, laneCount: laneCount)
+        }
+        drawLoudness(deferred?.loudness, in: layout.loudnessBox)
+
+        if timeWindow.zoom > 1 {
+            drawPositionBar(layout: layout)
+        }
+
+        let playTimeShown = min(max(time, 0), duration)
+        // At 1× the whole file is in the window, whatever rounding says about its ends.
+        if data != nil && (timeWindow.zoom == 1 || timeWindow.contains(playTimeShown)) {
+            let fraction = min(max(timeWindow.fraction(of: playTimeShown), 0), 1)
+            let playheadX = (layout.plot.minX + layout.plot.width * CGFloat(fraction)).rounded()
+            fill(NSRect(x: playheadX, y: backing.minY, width: 1, height: backing.height), .white)
+            fill(NSRect(x: playheadX, y: layout.spectrogramArea.minY,
+                        width: 1, height: layout.spectrogramArea.height), .white)
+        }
+
+        drawFooter(played: time, duration: duration)
+    }
+
+    /// The waveforms, spectrograms and meters, with their scales.
+    private func drawPlots(_ data: AudioData, layout: Layout, backing: NSRect, time: Double, duration: Double) {
+        let scaleLabels = waveformScaleLabels(rows: layout.waveformRows)
         Colour.backing.setFill()
         NSBezierPath(roundedRect: backing, xRadius: 4, yRadius: 4).fill()
         // Before the bars, so that they show only on the black.
@@ -345,23 +395,19 @@ final class GlanceView: NSView {
                              rmsBox: layout.rmsReadouts[i], time: time)
         }
         drawMeterScale(layout: layout, laneCount: data.lanes.count)
-        drawLoudness(data.loudness, in: layout.loudnessBox)
+    }
 
-        if timeWindow.zoom > 1 {
-            drawPositionBar(layout: layout)
+    /// Before the file has been read: no black, which would mean "nothing there".
+    private func drawPendingPlots(layout: Layout, laneCount: Int) {
+        let style = attributes(font: .systemFont(ofSize: 13), colour: .secondaryLabelColor, alignment: .center)
+        let plot = layout.plot
+        ("Reading..." as NSString).draw(
+            in: NSRect(x: plot.minX, y: (plot.midY - 8).rounded(), width: plot.width, height: 18),
+            withAttributes: style)
+        for bar in layout.meterBars {
+            fill(bar, Colour.lightGrey)
         }
-
-        let playTimeShown = min(max(time, 0), duration)
-        // At 1× the whole file is in the window, whatever rounding says about its ends.
-        if timeWindow.zoom == 1 || timeWindow.contains(playTimeShown) {
-            let fraction = min(max(timeWindow.fraction(of: playTimeShown), 0), 1)
-            let playheadX = (layout.plot.minX + layout.plot.width * CGFloat(fraction)).rounded()
-            fill(NSRect(x: playheadX, y: backing.minY, width: 1, height: backing.height), .white)
-            fill(NSRect(x: playheadX, y: layout.spectrogramArea.minY,
-                        width: 1, height: layout.spectrogramArea.height), .white)
-        }
-
-        drawFooter(played: time, duration: duration)
+        drawMeterScale(layout: layout, laneCount: laneCount)
     }
 
     private func drawMessage(_ text: String) {
@@ -375,13 +421,13 @@ final class GlanceView: NSView {
         (text as NSString).draw(in: box, withAttributes: style)
     }
 
-    private func drawHeader(_ data: AudioData) {
+    private func drawHeader(_ file: OpenedFile) {
         let width = max(1, bounds.width - 32)
-        (data.url.lastPathComponent as NSString).draw(
+        (file.url.lastPathComponent as NSString).draw(
             in: NSRect(x: 16, y: 14, width: width, height: 20),
             withAttributes: attributes(font: .systemFont(ofSize: 14, weight: .semibold), colour: .labelColor,
                                        alignment: .center, lineBreak: .byTruncatingMiddle))
-        (data.details.detailsLine as NSString).draw(
+        (file.details.detailsLine as NSString).draw(
             in: NSRect(x: 16, y: 36, width: width, height: 16),
             withAttributes: attributes(font: .systemFont(ofSize: 11), colour: .secondaryLabelColor,
                                        alignment: .center, lineBreak: .byTruncatingTail))
@@ -440,7 +486,10 @@ final class GlanceView: NSView {
     }
 
     private func drawZoomedSpectrogram(_ lane: Lane, index: Int, in row: NSRect) {
-        guard let pyramid = lane.zoomPictures[scale], let detail = pyramid.first else { return }
+        // Until the zoom detail arrives, the overview is cropped instead: softer, but in place.
+        guard let overview = lane.pictures[scale] else { return }
+        let pyramid = deferred?.zoomPictures[index][scale] ?? [overview]
+        guard let detail = pyramid.first else { return }
         // The finest level with no more than two visible columns per point.
         let widest = 2 * Double(Int(row.width))
         let level = pyramid.firstIndex { (picture: SpectrogramPicture) -> Bool in
@@ -627,21 +676,26 @@ final class GlanceView: NSView {
     }
 
     /// The whole file's integrated loudness and loudness range, in a small box of their own.
-    private func drawLoudness(_ loudness: Loudness, in box: NSRect) {
+    /// `nil` while they are still being measured.
+    private func drawLoudness(_ loudness: Loudness?, in box: NSRect) {
         Colour.loudnessBox.setFill()
         NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
 
         let title = NSFont.systemFont(ofSize: 8, weight: .semibold)
         let caption = NSFont.systemFont(ofSize: 8)
         let value = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        let pending = "\u{2026}"
+        let valueColour: NSColor = loudness == nil ? .secondaryLabelColor : .labelColor
+        let integrated = loudness.map { integratedText($0.integrated) } ?? pending
+        let range = loudness.map { rangeText($0.range) } ?? pending
         // Each line's offset from the top of the box, and its height.
         let lines: [(CGFloat, CGFloat, String, NSFont, NSColor)] = [
             (6, 10, "LOUDNESS", title, .secondaryLabelColor),
             (22, 10, "Integrated", caption, .secondaryLabelColor),
-            (33, 16, integratedText(loudness.integrated), value, .labelColor),
+            (33, 16, integrated, value, valueColour),
             (49, 10, "LUFS", caption, .secondaryLabelColor),
             (65, 10, "Range", caption, .secondaryLabelColor),
-            (76, 16, rangeText(loudness.range), value, .labelColor),
+            (76, 16, range, value, valueColour),
             (92, 10, "LU", caption, .secondaryLabelColor)
         ]
         // A very short box must not spill its text below.
@@ -747,9 +801,9 @@ final class GlanceView: NSView {
 
     /// Zooms so that the time under the pointer stays there.
     private func zoomAtPointer(to zoom: Double, event: NSEvent) {
-        guard let data = data else { return }
+        guard let file = file else { return }
         let x = convert(event.locationInWindow, from: nil).x
-        let plot = Layout(bounds: bounds, laneCount: data.lanes.count).plot
+        let plot = Layout(bounds: bounds, laneCount: file.laneNames.count).plot
         let fraction = min(max(Double((x - plot.minX) / plot.width), 0), 1)
         timeWindow.setZoom(zoom, anchorTime: timeWindow.time(atFraction: fraction), anchorFraction: fraction)
         needsDisplay = true
@@ -761,7 +815,7 @@ final class GlanceView: NSView {
 
     /// With Command, zooms at the pointer. Without, pans a zoomed view.
     override func scrollWheel(with event: NSEvent) {
-        guard let data = data else {
+        guard let file = file else {
             super.scrollWheel(with: event)
             return
         }
@@ -777,7 +831,7 @@ final class GlanceView: NSView {
         if !precise { delta *= 10 }
         // Events with no movement must not stop the follow.
         guard timeWindow.zoom > 1, delta != 0 else { return }
-        let plot = Layout(bounds: bounds, laneCount: data.lanes.count).plot
+        let plot = Layout(bounds: bounds, laneCount: file.laneNames.count).plot
         // The audio moves with the fingers.
         timeWindow.pan(bySeconds: -Double(delta / plot.width) * timeWindow.span)
         follow = false
@@ -801,11 +855,11 @@ final class GlanceView: NSView {
 
     /// Only the horizontal position counts, anywhere in the view.
     private func seek(to event: NSEvent) {
-        guard let data = data else { return }
+        guard let file = file else { return }
         let x = convert(event.locationInWindow, from: nil).x
-        let plot = Layout(bounds: bounds, laneCount: data.lanes.count).plot
+        let plot = Layout(bounds: bounds, laneCount: file.laneNames.count).plot
         let time = timeWindow.time(atFraction: Double((x - plot.minX) / plot.width))
-        onSeek?(min(max(time, 0), data.details.duration))
+        onSeek?(min(max(time, 0), file.details.duration))
         needsDisplay = true
     }
 }
