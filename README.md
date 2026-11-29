@@ -1,12 +1,8 @@
 # WavSpec
 
-**See any audio file moments after you select it.** Click a file in Finder, press Option-Space, and a
-floating panel shows its waveform, spectrogram and level meters while it plays. Stereo files show left
-and right separately, faint content stands out against true black, and a red light tells you if it
-clips. Zoom, scrub and skip, then press Esc to close it. WavSpec is a small Mac menu-bar app with no
-dependencies, which you build yourself with Apple's free Command Line Tools, no Xcode needed.
+**Click a file in Finder, press Option-Space**, and a floating panel shows its waveform, spectrogram and level meters while it plays. A small box beside them gives the whole file's integrated loudness (BS.1770, LUFS) and loudness range (LRA, LU). Stereo files show left and right separately, faint content stands out against true black, and a red light tells you if it clips. Zoom, scrub and skip, then press Esc to close it. WavSpec is a small Mac menu-bar app with no dependencies, which you build yourself with Apple's free Command Line Tools.
 
-![WavSpec showing T1.wav, a stereo test file: left and right waveforms, spectrograms with two tones and a rising sweep, and level meters](docs/images/wavspec.png)
+![WavSpec showing T1.wav, a stereo test file: left and right waveforms, spectrograms with two tones and a rising sweep, level meters and the loudness box](docs/images/wavspec.png)
 
 ## Quickstart
 
@@ -96,10 +92,10 @@ The binary is `build/WavSpec.app/Contents/MacOS/WavSpec`.
 named without the first file's extension, and prints how long the read took.
 
 `--check` prints the read details and read time, waveform and spectrogram figures for each lane, the
-meter readings and the playback result. It exits 0 only if it found sound and playback ran. A failed
+meter readings, the loudness values and the playback result. It exits 0 only if it found sound and playback ran. A failed
 read or player load prints a `FAIL` line and exits non-zero.
 
-Test files (T1-T6): `python3 tests/make_test_audio.py build/test-audio`.
+Test files (T1-T8): `python3 tests/make_test_audio.py build/test-audio`.
 
 ### Layout
 
@@ -112,6 +108,7 @@ Test files (T1-T6): `python3 tests/make_test_audio.py build/test-audio`.
 | `Sources/AudioReader.swift` | The model, and one read of a file into per-lane data |
 | `Sources/Spectrum.swift` | Spectrogram transform, row tables, frequency marks |
 | `Sources/Meter.swift` | RMS and block-peak tables, the once-a-second readout values, the readout text, and the clip indicator's strength |
+| `Sources/Loudness.swift` | Integrated loudness (BS.1770-4) and loudness range (EBU Tech 3342) for the whole file |
 | `Sources/Player.swift` | Playback |
 | `Sources/PanelController.swift` | The floating panel and its state |
 | `Sources/GlanceView.swift` | All drawing, keys, clicks, scrolls and pinches |
@@ -119,7 +116,7 @@ Test files (T1-T6): `python3 tests/make_test_audio.py build/test-audio`.
 | `Sources/Checks.swift` | `--check` and `--icon` |
 | `Info.plist`, `build.sh` | Bundle values and the build |
 | `product-spec.md` | Source of truth for behaviour, layout and the build |
-| `tests/make_test_audio.py` | Makes the test files T1-T6 |
+| `tests/make_test_audio.py` | Makes the test files T1-T8 |
 | `docs/images/` | Images used by this README |
 | `specs/`, `app_docs/` | The plan for a change, and notes on it as built |
 | `justfile`, `adws/` | Agent workflow tooling (plan, build, test runs); not part of the app |

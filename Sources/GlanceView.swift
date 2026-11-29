@@ -12,11 +12,12 @@ private struct Layout {
     /// The peak and RMS numbers, above and below each meter bar.
     let peakReadouts: [NSRect]
     let rmsReadouts: [NSRect]
+    let loudnessBox: NSRect
 
     init(bounds: NSRect, laneCount: Int) {
         let width = bounds.width
         let height = bounds.height
-        let plot = NSRect(x: 16, y: 64, width: max(1, width - 108), height: max(1, height - 104))
+        let plot = NSRect(x: 16, y: 64, width: max(1, width - 184), height: max(1, height - 104))
         let waveformHeight = max(0, (plot.height - 12) / 3)
         let waveform = NSRect(x: plot.minX, y: plot.minY, width: plot.width, height: waveformHeight)
         let spectrogramTop = waveform.maxY + 12
@@ -28,7 +29,7 @@ private struct Layout {
         waveformRows = Layout.split(waveform, count: laneCount, gap: 4)
         spectrogramRows = Layout.split(spectrogram, count: laneCount, gap: 6)
         // Each bar spans the whole meter column; a single lane uses the L position.
-        let bars = [width - 62, width - 27].prefix(laneCount).map { (x: CGFloat) -> NSRect in
+        let bars = [width - 138, width - 103].prefix(laneCount).map { (x: CGFloat) -> NSRect in
             return NSRect(x: x, y: plot.minY, width: 11, height: plot.height)
         }
         meterBars = bars
@@ -38,7 +39,8 @@ private struct Layout {
         rmsReadouts = bars.map { (bar: NSRect) -> NSRect in
             return NSRect(x: bar.midX - 17, y: plot.maxY + 1, width: 34, height: 11)
         }
-        meterScale = NSRect(x: width - 51, y: plot.minY, width: 24, height: plot.height)
+        meterScale = NSRect(x: width - 127, y: plot.minY, width: 24, height: plot.height)
+        loudnessBox = NSRect(x: width - 76, y: plot.minY, width: 60, height: min(106, plot.height))
     }
 
     private static func split(_ area: NSRect, count: Int, gap: CGFloat) -> [NSRect] {
@@ -65,6 +67,8 @@ private enum Colour {
     static let peakReadout = NSColor(deviceRed: 1.00, green: 0.78, blue: 0.20, alpha: 1)
     /// Behind the peak readout for a few seconds after a clip.
     static let clip = NSColor(deviceRed: 0.86, green: 0.16, blue: 0.16, alpha: 1)
+    /// Darker than the surround, but not black: black is only for plots.
+    static let loudnessBox = NSColor(white: 0.20, alpha: 1)
 
     /// Five evenly spaced stops across the spectrogram's 90 dB window.
     static let stops: [[Double]] = [
@@ -341,6 +345,7 @@ final class GlanceView: NSView {
                              rmsBox: layout.rmsReadouts[i], time: time)
         }
         drawMeterScale(layout: layout, laneCount: data.lanes.count)
+        drawLoudness(data.loudness, in: layout.loudnessBox)
 
         if timeWindow.zoom > 1 {
             drawPositionBar(layout: layout)
@@ -619,6 +624,36 @@ final class GlanceView: NSView {
         (readoutText(dbfs(level.rms)) as NSString).draw(
             in: rmsBox, withAttributes: attributes(font: font, colour: .controlAccentColor, alignment: .center,
                                                    lineBreak: .byClipping))
+    }
+
+    /// The whole file's integrated loudness and loudness range, in a small box of their own.
+    private func drawLoudness(_ loudness: Loudness, in box: NSRect) {
+        Colour.loudnessBox.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
+
+        let title = NSFont.systemFont(ofSize: 8, weight: .semibold)
+        let caption = NSFont.systemFont(ofSize: 8)
+        let value = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        // Each line's offset from the top of the box, and its height.
+        let lines: [(CGFloat, CGFloat, String, NSFont, NSColor)] = [
+            (6, 10, "LOUDNESS", title, .secondaryLabelColor),
+            (22, 10, "Integrated", caption, .secondaryLabelColor),
+            (33, 16, integratedText(loudness.integrated), value, .labelColor),
+            (49, 10, "LUFS", caption, .secondaryLabelColor),
+            (65, 10, "Range", caption, .secondaryLabelColor),
+            (76, 16, rangeText(loudness.range), value, .labelColor),
+            (92, 10, "LU", caption, .secondaryLabelColor)
+        ]
+        // A very short box must not spill its text below.
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: box).addClip()
+        for (offset, height, text, font, colour) in lines {
+            (text as NSString).draw(
+                in: NSRect(x: box.minX + 2, y: box.minY + offset, width: box.width - 4, height: height),
+                withAttributes: attributes(font: font, colour: colour, alignment: .center,
+                                           lineBreak: .byClipping))
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawFooter(played: Double, duration: Double) {

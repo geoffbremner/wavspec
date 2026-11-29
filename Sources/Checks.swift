@@ -45,6 +45,9 @@ enum Checks {
                     + "clip \(clip)")
         }
 
+        print("loudness: integrated \(integratedText(data.loudness.integrated)) LUFS, "
+                + "range \(rangeText(data.loudness.range)) LU")
+
         let player: Player
         do {
             player = try Player(url: url)

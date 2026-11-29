@@ -98,11 +98,13 @@ final class AudioData {
     let url: URL
     let details: AudioDetails
     let lanes: [Lane]
+    let loudness: Loudness
 
-    init(url: URL, details: AudioDetails, lanes: [Lane]) {
+    init(url: URL, details: AudioDetails, lanes: [Lane], loudness: Loudness) {
         self.url = url
         self.details = details
         self.lanes = lanes
+        self.loudness = loudness
     }
 }
 
@@ -250,6 +252,9 @@ enum AudioReader {
                                             frameCapacity: AVAudioFrameCount(chunkFrames)) else {
             throw ReadError(reason: "There is not enough memory to read the file.")
         }
+        // Measured on the file's own channels: a lane's average would give the wrong loudness.
+        let loudness = LoudnessBuilder(sampleRate: sampleRate, frameCount: frameCount,
+                                       weights: loudnessWeights(channelCount: channelCount))
         var position = 0
         while position < frameCount {
             do {
@@ -264,6 +269,7 @@ enum AudioReader {
             for builder in builders {
                 builder.append(data: data, count: count, position: position)
             }
+            loudness.append(data, count: count)
             position += count
         }
         if position == 0 {
@@ -279,6 +285,7 @@ enum AudioReader {
             bitDepth: isPCM && own.mBitsPerChannel > 0 ? Int(own.mBitsPerChannel) : nil,
             isFloat: isPCM && (own.mFormatFlags & kAudioFormatFlagIsFloat) != 0,
             kind: url.pathExtension.isEmpty ? nil : url.pathExtension.uppercased())
-        return AudioData(url: url, details: details, lanes: builders.map { $0.finish() })
+        return AudioData(url: url, details: details, lanes: builders.map { $0.finish() },
+                         loudness: loudness.finish())
     }
 }
