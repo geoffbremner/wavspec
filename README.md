@@ -4,20 +4,16 @@
 
 ![WavSpec showing T1.wav, a stereo test file: left and right waveforms, spectrograms with two tones and a rising sweep, level meters and the loudness box](docs/images/wavspec.png)
 
-## Quickstart
+## Quickstart - For humans
 
 Needs macOS 15 or later and Apple's Command Line Tools (`xcode-select --install`). Run from the repo root.
 
 1. Build and check: `./build.sh` makes `build/WavSpec.app`. The first build can take several minutes.
-2. Check without the panel (for scripts and agents). Exit 0 means the file was read, played silently and drawn:
-   `build/WavSpec.app/Contents/MacOS/WavSpec --check /System/Library/Sounds/Glass.aiff /tmp/wavspec.png`
-3. To use it, run `open build/WavSpec.app`. It appears in the menu bar.
-4. Select an audio file in Finder, press **Option-Space**, and allow WavSpec to control Finder when asked.
-5. Space plays or pauses, Up and Down zoom, Esc closes.
+2. To use it, run `open build/WavSpec.app`. It appears in the menu bar.
+3. Select an audio file in Finder, press **Option-Space**, and allow WavSpec to control Finder when asked.
+4. Space plays or pauses, Up and Down zoom, Esc closes.
 
-## Details
-
-Reference for working on WavSpec, written for coding agents and readable by people.
+## Agent intended dettails below
 
 ### Loading
 
