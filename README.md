@@ -13,7 +13,7 @@ Needs macOS 15 or later and Apple's Command Line Tools (`xcode-select --install`
 3. Select an audio file in Finder, press **Option-Space**, and allow WavSpec to control Finder when asked.
 4. Space plays or pauses, Up and Down zoom, Esc closes.
 
-## Agent intended dettails below
+## Agent intended details below
 
 ### Loading
 
