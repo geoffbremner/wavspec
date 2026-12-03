@@ -16,3 +16,7 @@ build/
 
 # local-only adws folder
 adws/
+
+# local-only justfile
+justfile
+Justfile
