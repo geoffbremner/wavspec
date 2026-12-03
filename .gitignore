@@ -13,3 +13,6 @@ build/
 
 # local-only sssf skill
 .claude/skills/sssf/
+
+# local-only adws folder
+adws/
