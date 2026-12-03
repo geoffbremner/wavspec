@@ -15,6 +15,8 @@ Needs macOS 15 or later and Apple's Command Line Tools (`xcode-select --install`
 
 ## Agent intended details below
 
+---
+
 ### Loading
 
 The panel appears and playback starts as soon as the file is open. The waveform, spectrogram and meters
