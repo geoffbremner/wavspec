@@ -17,7 +17,7 @@ Wording to know: a **frame** is one sample across all channels when reading a fi
 
 ## 1. Question
 
-Can I write my own audio glance app from the ground up, and build it from the Command Line Tools (CLT) alone, so that it runs on any of my Macs: Apple silicon or Intel, macOS 15 or later?
+Can I write my own audio viewer app from the ground up, and build it from the Command Line Tools (CLT) alone, so that it runs on any of my Macs: Apple silicon or Intel, macOS 15 or later?
 
 Answer: yes on this Mac. A real Intel Mac, a real macOS 15 system and a second build machine are not yet tried (section 11).
 
