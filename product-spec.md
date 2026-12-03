@@ -1,6 +1,6 @@
 # wavspec-spec
 
-# Spec — WavSpec, an Audio Glance App Built Without Xcode
+# Spec — WavSpec, an Audio Viewer App Built Without Xcode
 
 Implementation: `~/Documents/Prototypes/wavspec`
 
