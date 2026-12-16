@@ -141,6 +141,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         #else
         NSApp.activate(ignoringOtherApps: true)
         #endif
+        if let panel = panel, !panel.isVisible, let screen = NSScreen.main ?? panel.screen {
+            panel.setFrame(screen.visibleFrame, display: false)
+        }
         panel?.makeKeyAndOrderFront(nil)
         panel?.makeFirstResponder(view)
     }

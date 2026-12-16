@@ -134,7 +134,7 @@ A file that opens but holds no audio gives M5 with the reason "The file has no a
 - Style: titled, closable, resizable, full-size content view. Title "WavSpec", hidden. Title bar transparent.
 - Appearance fixed to `darkAqua`.
 - Floating panel, level `floating`. Does not hide when the app deactivates. Not movable by its background. Not released when closed.
-- Opens 720 × 440, centred on the screen. Minimum size 420 × 300.
+- Made 720 × 440, centred on the screen. Each time it goes from hidden to shown, it is sized to fill the visible frame of the main screen (`NSScreen.main`, else its own screen): the whole screen less the menu bar and Dock. While it is visible its size is left alone. Minimum size 420 × 300.
 - Its content view is the one custom view of section 6.
 - Showing it: activate the app (`NSApp.activate()`), make the panel key and bring it forward, make the view first responder.
 - Closing it (Esc, the close button, or the hotkey): stop playback and the redraw timer, forget the shown file, then hide the app (`NSApp.hide`), which hands the keyboard back to the app that had it, usually Finder.
