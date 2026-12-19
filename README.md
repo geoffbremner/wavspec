@@ -28,6 +28,9 @@ zoomed before then is softer) arrive later, about a second later for a four-minu
 `product-spec.md` defines behaviour and layout, including the numbers, colours and build. Change it
 along with the code. `specs/` holds the plans for changes, and `app_docs/` describes changes as built.
 
+The code has no comments. It should explain itself through names and structure; the reasons behind it go
+in those documents.
+
 ### Constraints
 
 - AppKit only. No SwiftUI: its `@State` needs a compiler plugin that only Xcode ships.

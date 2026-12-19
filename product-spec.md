@@ -74,7 +74,7 @@ Out of scope for v1:
   2. Only if macOS refused the hotkey: a disabled line, "Option-Space is taken by another app".
   3. A separator.
   4. "Quit WavSpec", key equivalent Q.
-- Files opened with the app (`open -a WavSpec file.wav`): the first one is shown in the panel. The rest are ignored.
+- Files opened with the app (`open -a WavSpec file.wav`): the first one is shown in the panel. The rest are ignored. They can arrive before launching has finished, so the panel's controller is made together with the app delegate, not at the end of launching.
 
 ### 4.2 Hotkey
 
@@ -199,6 +199,7 @@ The file is read once, start to end, in chunks of 65,536 frames, in `AVAudioFile
 - The frame count is `AVAudioFile.length`. A file with no frames, or a sample rate of 0, is an error.
 - If the first chunk fails to read, that is an error.
 - If a later chunk fails, or returns no frames, the read ends quietly with what it has. Some compressed files report more frames than they hold.
+- The file may be replaced between being opened and being read. If its channel count is then different, that is an error, because everything was sized for the file as opened.
 
 ### 5.1 Lanes
 
@@ -242,7 +243,7 @@ Everything in 5.3 and 5.4 is done once per lane.
 | Rows | 256 in each scale. Row 0 is the top (highest frequency). |
 | Level kept | dB = 10 × log10(power ÷ 1,024² + 1e-15). Stored as one byte: (dB + 140) ÷ 140, held between 0 and 1, times 255, rounded down. So 0 is −140 dB or less and 255 is 0 dB. |
 
-The divisor 1,024² makes a full-scale sine read 0 dB.
+The divisor 1,024² makes a full-scale sine read 0 dB. It allows for the factor of 2 built into `vDSP_fft_zrip`, so the transform's output is not rescaled.
 
 One transform per column fills that column in both pictures. Each row takes its level from a range of bins, first to last, and has a centre bin (a fraction):
 
@@ -260,7 +261,7 @@ Then, in both pictures:
 
 - If the last bin is above the first, the row takes the strongest power among those bins.
 - Otherwise (the low rows of the logarithmic picture), it blends two neighbouring bins: b = the centre bin rounded down, at most 1,022; power = power[b] × (1 − f) + power[b + 1] × f, where f is the centre bin minus b.
-- Bin 0 is never used.
+- Bin 0 is never used: `vDSP_fft_zrip` packs DC and Nyquist together in it.
 
 Columns are worked out as the samples arrive, so the file is never held in memory whole. Each lane keeps the samples no column has used yet, starting with 1,024 samples of silence that stand for the time before the file. After each chunk, every column whose 2,048 samples have all arrived is analyzed, and samples no later column needs are dropped. At the end of the file the remaining columns are analyzed with silence filling what is missing.
 
@@ -317,7 +318,7 @@ K  = tan(π·f0/fs); d = 1 + K/Q + K²
 b0 = 1; b1 = −2; b2 = 1;  a1 = 2(K² − 1)/d;  a2 = (1 − K/Q + K²)/d
 ```
 
-- Both run in `Double`, direct form II transposed: y = b0·x + s1; s1 = b1·x − a1·y + s2; s2 = b2·x − a2·y. Their state carries across chunks. After each chunk, a state value smaller than 1e-25 in size is set to 0, to avoid slow denormals. A channel of weight 0 is not filtered.
+- Both run in `Double`, direct form II transposed: y = b0·x + s1; s1 = b1·x − a1·y + s2; s2 = b2·x − a2·y. Their state carries across chunks, and is held in local variables during a chunk so that the loop works in registers. After each chunk, a state value smaller than 1e-25 in size is set to 0, to avoid slow denormals. A channel of weight 0 is not filtered.
 
 **Segments.** Segment k covers file frames floor(k × fs ÷ 10) up to, not including, floor((k + 1) × fs ÷ 10). For each, keep its energy (over the channels, weight × the sum of the squared filtered samples) and its frame count. Only complete segments count: frames after the last one that fits in the frame count are ignored. If the read ends early, the segments completed so far are used.
 
@@ -470,7 +471,7 @@ Placing, in this order:
 ### 6.7 Playhead and footer
 
 - Time played is held between 0 and the duration. Window fraction = (time played − window start) ÷ window span. At 1× this is the played fraction of the file.
-- Playhead x = plot left + plot width × window fraction, rounded. It is drawn only when the time played is inside the window (always at 1×). It is a white line 1 wide, drawn twice: over the waveform backing (from 4 above the waveform area to 4 below it), and over the spectrogram area (exactly its height, across the gap between lanes too).
+- Playhead x = plot left + plot width × window fraction, rounded. It is drawn only when the time played is inside the window (always at 1×, whatever rounding says about the window's ends). It is a white line 1 wide, drawn twice: over the waveform backing (from 4 above the waveform area to 4 below it), and over the spectrogram area (exactly its height, across the gap between lanes too).
 - Footer left, at x 16: `played / duration`, for example `0:02 / 0:08`. When zoomed, four spaces and the zoom follow: `0:02 / 0:08    4×`. The zoom has no decimals when within 0.05 of a whole number, else one (`5.7×`).
 - Footer right, its right edge 16 inside the view's right edge: the hint below, drawn only when its width plus 140 is less than W. If it does not fit, the shorter hint without the zoom part is tried by the same rule. If neither fits, none is drawn.
 
