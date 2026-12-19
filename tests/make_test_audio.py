@@ -88,7 +88,6 @@ def main():
     t1 = [t1_sample(i / 44100) for i in range(44100 * 8)]
     write_wav(path("T1.wav"), 44100, 2, [t1, t1])
 
-    # T1 thirty times over (4:00): long enough to time the read and to try scrolling.
     write_wav(path("T5.wav"), 44100, 2, [t1, t1], repeat=30)
 
     write_wav(path("T2_src.wav"), 44100, 2, [noise(44100, 4, 2)])
@@ -106,7 +105,6 @@ def main():
     times = [i / 48000 for i in range(48000 * 4)]
     write_wav(path("T6.wav"), 48000, 2, [[t6_left(t) for t in times], [0.25 * sine(1000, t) for t in times]])
 
-    # EBU Tech 3341 case 1, and EBU Tech 3342 case 1 (at 44.1 kHz, to try the filters off 48 kHz).
     write_sine_steps(path("T7.wav"), 48000, 3, [(-23, 20)])
     write_sine_steps(path("T8.wav"), 44100, 3, [(-20, 20), (-30, 20)])
 

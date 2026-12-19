@@ -1,6 +1,5 @@
 import Foundation
 
-/// The part of the file the plots show. Time only.
 struct TimeWindow {
     let duration: Double
     let maxZoom: Double
@@ -11,13 +10,11 @@ struct TimeWindow {
         return duration / zoom
     }
 
-    /// At the largest zoom at least 1,024 frames are still visible.
     init(duration: Double, frameCount: Int) {
         self.duration = duration
         maxZoom = max(1, min(32, Double(frameCount) / 1024))
     }
 
-    /// Where `time` falls across the window: 0 is the left edge, 1 the right.
     func fraction(of time: Double) -> Double {
         return (time - start) / span
     }
@@ -30,7 +27,6 @@ struct TimeWindow {
         return time >= start && time <= start + span
     }
 
-    /// Zooms so that `anchorTime` lands at `anchorFraction`, as far as the file's ends allow.
     mutating func setZoom(_ z: Double, anchorTime: Double, anchorFraction: Double) {
         zoom = min(max(z, 1), maxZoom)
         if zoom < 1.0001 { zoom = 1 }
@@ -48,8 +44,6 @@ struct TimeWindow {
         clampStart()
     }
 
-    /// Scrolling playback: the playhead moves to the middle, then the audio scrolls under it.
-    /// The caller checks that the file is playing, zoomed, followed and not being dragged.
     mutating func follow(playTime: Double) {
         if contains(playTime) {
             start = max(start, playTime - span / 2)
@@ -64,8 +58,6 @@ struct TimeWindow {
     }
 }
 
-/// `base`, then each further level pooling pairs of columns by their maximum,
-/// until a level has 64 columns or fewer.
 func pooledPyramid(_ base: SpectrogramPicture) -> [SpectrogramPicture] {
     var levels = [base]
     var source = base

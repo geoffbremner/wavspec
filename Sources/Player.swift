@@ -1,6 +1,5 @@
 import AVFoundation
 
-/// Playback. At the end of the file AVAudioPlayer stops by itself and returns to 0.
 final class Player {
     private var player: AVAudioPlayer?
 

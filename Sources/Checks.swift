@@ -1,12 +1,10 @@
 import AppKit
 
-/// The command-line modes: `--check` and `--icon`.
 enum Checks {
     static func runCheck(audio: String, png: String, scale: FrequencyScale) -> Int32 {
         _ = NSApplication.shared
         let url = URL(fileURLWithPath: audio)
 
-        // The time until the panel has pictures: opening and the display read.
         let opened: OpenedFile
         let data: AudioData
         let readStarted = Date()
@@ -49,7 +47,6 @@ enum Checks {
                     + "strongest \(strongestDB) dB")
         }
 
-        // The numbers the meters show in the PNGs. For information only.
         let drawnTime = data.details.duration / 3
         for lane in data.lanes {
             let level = readoutReading(table: lane.meter, time: drawnTime)
@@ -80,7 +77,6 @@ enum Checks {
         view.scale = scale
         view.floorDB = GlanceView.defaultFloorDB
         view.fixedPlayTime = data.details.duration / 3
-        // The panel as it fills in: just opened, then zoomed before the deferred read is done.
         let base = (png as NSString).deletingPathExtension
         view.showFile(opened)
         let openingPNG = base + "-opening.png"
@@ -93,13 +89,11 @@ enum Checks {
         if !writePNG(of: view, to: pendingPNG) { return 1 }
         print("draw: \(pendingPNG) (zoom \(zoomLabel(view.zoom)))")
 
-        // The finished panel.
         view.setZoom(1, centredOn: data.details.duration / 3)
         view.showDeferred(deferred)
         if !writePNG(of: view, to: png) { return 1 }
         print("draw: \(png)")
 
-        // The same panel zoomed in, around the playhead.
         view.setZoom(8, centredOn: data.details.duration / 3)
         let zoomedPNG = base + "-zoom.png"
         if !writePNG(of: view, to: zoomedPNG) { return 1 }
@@ -113,7 +107,6 @@ enum Checks {
         return Int((Date().timeIntervalSince(start) * 1000).rounded())
     }
 
-    /// Draws the view into a PNG file. Prints why if it can't.
     private static func writePNG(of view: NSView, to path: String) -> Bool {
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             print("FAIL draw: no bitmap")
@@ -133,9 +126,6 @@ enum Checks {
         return true
     }
 
-    // MARK: - Icon
-
-    // Open question (product spec 7.2, UNCONFIRMED DIGIT): the green part may be 0.96, not 0.86.
     private static let iconTeal = NSColor(deviceRed: 0.38, green: 0.86, blue: 0.80, alpha: 1)
     private static let iconBlue = NSColor(deviceRed: 0.10, green: 0.13, blue: 0.22, alpha: 1)
     private static let iconBars: [CGFloat] = [0.22, 0.48, 0.80, 0.56, 0.34, 0.64, 0.26]

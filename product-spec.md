@@ -712,13 +712,6 @@ The whole file, as built.
 
 ```bash
 #!/bin/bash
-# Builds build/WavSpec.app with Apple's Command Line Tools only. No Xcode.
-#
-#   ./build.sh                 universal app (arm64 + x86_64)
-#   ARCHS=arm64 ./build.sh     one architecture
-#
-# Steps: compile each architecture, join with lipo, lay out the bundle, draw the icon,
-# sign ad-hoc, then run the app's own --check on each architecture.
 
 set -Eeuo pipefail
 
@@ -788,7 +781,6 @@ STEP="checking the built app"
 for arch in $ARCHS; do
     recorded="$(xcrun otool -arch "$arch" -l "$STAGE/Contents/MacOS/$NAME" | awk '/LC_BUILD_VERSION/{f=1} f&&$1=="minos"{print $2;exit}')"
     [ "$recorded" = "$MIN_MACOS" ] || die "The $arch slice records minimum macOS '$recorded' instead of $MIN_MACOS."
-    # This Mac may not be able to run the slice: arm64 on an Intel Mac, or x86_64 without Rosetta.
     if ! arch "-$arch" /usr/bin/true 2> /dev/null; then
         echo "Skipping the $arch run check: this Mac can't run $arch programs."
         continue

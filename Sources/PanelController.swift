@@ -11,15 +11,12 @@ private enum DefaultsKey {
     static let floor = "spectrogramFloorDB"
 }
 
-/// The floating panel and its state.
 final class PanelController: NSObject, NSWindowDelegate {
     private var panel: GlancePanel?
     private var view: GlanceView?
     private var player: Player?
     private var timer: Timer?
-    /// Raised whenever what the panel shows changes, so a slow read can't replace something newer.
     private var generation = 0
-    /// Stops the background reads of the file last asked for.
     private var ticket: ReadTicket?
     private var isClosing = false
     private(set) var shownURL: URL?
@@ -28,8 +25,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         return panel?.isVisible ?? false
     }
 
-    /// Shows the file in three steps: the panel and playback as soon as it is open, then the plots
-    /// and meters, then the zoom detail and loudness.
     func open(_ url: URL) {
         abandonReading()
         let wanted = generation
@@ -84,18 +79,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func finishDeferred(result: Result<DeferredData, Error>, wanted: Int) {
-        // On failure the placeholders stay: the rest of the panel is still good.
         guard generation == wanted, case .success(let deferred) = result else { return }
         view?.showDeferred(deferred)
     }
 
     private func fail(_ url: URL, error: Error) {
-        // Later results for this file must not replace the message.
         abandonReading()
         view?.showMessage("Can't open \(url.lastPathComponent).\n\(error.localizedDescription)")
     }
 
-    /// Stops any reads still running and drops whatever they have yet to deliver.
     private func abandonReading() {
         generation += 1
         ticket?.cancel()
@@ -120,7 +112,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         if let panel = panel, panel.isVisible {
             panel.orderOut(nil)
         }
-        // Hands the keyboard back to the app that had it.
         NSApp.hide(nil)
     }
 
@@ -148,7 +139,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel?.makeFirstResponder(view)
     }
 
-    /// The panel is made on first use, and the saved choices are read then.
     private func preparedView() -> GlanceView {
         if let view = view { return view }
 

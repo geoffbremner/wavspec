@@ -8,7 +8,6 @@ private func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
     return min(max(value, low), high)
 }
 
-/// The transform behind one spectrogram column.
 final class SpectrumAnalyzer {
     private let setup: FFTSetup
     private var window = [Float](repeating: 0, count: frameLength)
@@ -25,9 +24,6 @@ final class SpectrumAnalyzer {
         vDSP_destroy_fftsetup(setup)
     }
 
-    /// Squared magnitudes of 2,048 samples, 1,024 bins. Not rescaled: zrip's built-in
-    /// factor of 2 with the 1024² divisor makes a full-scale sine read 0 dB.
-    /// Bin 0 holds packed DC and Nyquist and is never read.
     func powers(frame: UnsafePointer<Float>, into out: inout [Float]) {
         vDSP_vmul(frame, 1, window, 1, &windowed, 1, vDSP_Length(frameLength))
         real.withUnsafeMutableBufferPointer { (r: inout UnsafeMutableBufferPointer<Float>) -> Void in
@@ -45,7 +41,6 @@ final class SpectrumAnalyzer {
     }
 }
 
-/// Which bins each of the 256 rows takes its level from.
 struct RowTable {
     let first: [Int]
     let last: [Int]
@@ -82,10 +77,8 @@ struct RowTable {
         return RowTable(first: first, last: last, centre: centre, lowest: lowest, highest: highest)
     }
 
-    /// The stored level: 0 is -140 dB or less, 255 is 0 dB. `bytes` is `BinLevels` of `powers`.
     func level(row: Int, powers: [Float], bytes: [UInt8]) -> UInt8 {
         if last[row] > first[row] {
-            // The level rises with the power, so the strongest bin has the highest byte.
             var strongest: UInt8 = 0
             for bin in first[row]...last[row] where bytes[bin] > strongest {
                 strongest = bytes[bin]
@@ -100,8 +93,6 @@ struct RowTable {
     }
 }
 
-/// Every bin's stored level, worked out once per column with vForce, which is much quicker
-/// than a logarithm for each row of each scale.
 private struct BinLevels {
     private(set) var bytes = [UInt8](repeating: 0, count: binCount)
     private var scaled = [Float](repeating: 0, count: binCount)
@@ -114,7 +105,6 @@ private struct BinLevels {
         var tiny: Float = 1e-15
         vDSP_vsmsa(powers, 1, &share, &tiny, &scaled, 1, length)
         vvlog10f(&logs, scaled, &count)
-        // (10 × log + 140) / 140 × 255, held to 0...255. The conversion rounds down.
         var slope: Float = 10 * 255 / 140
         var offset: Float = 255
         vDSP_vsmsa(logs, 1, &slope, &offset, &scaled, 1, length)
@@ -125,7 +115,6 @@ private struct BinLevels {
     }
 }
 
-/// Builds one lane's pictures in both scales as the samples arrive.
 final class SpectrogramBuilder {
     private let columns: Int
     private let spacing: Double
@@ -135,16 +124,13 @@ final class SpectrogramBuilder {
     private var powers = [Float](repeating: 0, count: binCount)
     private var binLevels = BinLevels()
     private var nextColumn = 0
-    // Padded coordinates: padded index = file index + 1024.
     private var pending = [Float](repeating: 0, count: 1024)
     private var pendingStart = 0
 
-    /// The picture stretched over the panel at 1×.
     static func overviewColumns(frameCount: Int) -> Int {
         return min(max(frameCount / 256, 64), 1200)
     }
 
-    /// The finer picture that zoomed views are made from.
     static func detailColumns(frameCount: Int) -> Int {
         return min(max(frameCount / 256, 64), 19_200)
     }
@@ -176,14 +162,12 @@ final class SpectrogramBuilder {
                 analyse(buffer.baseAddress! + offset)
             }
         }
-        // Drop the samples no later column needs.
         let needed = nextColumn < columns ? start(of: nextColumn) : pendingStart + pending.count
         let drop = min(max(0, needed - pendingStart), pending.count)
         pending.removeFirst(drop)
         pendingStart += drop
     }
 
-    /// Analyses the remaining columns, with silence for whatever is missing.
     func finish() -> [FrequencyScale: SpectrogramPicture] {
         while nextColumn < columns {
             var frame = [Float](repeating: 0, count: frameLength)
@@ -213,14 +197,11 @@ final class SpectrogramBuilder {
     }
 }
 
-// MARK: - Frequency marks
-
 struct FrequencyMark {
     let hz: Double
     let isTop: Bool
 }
 
-/// Top marks (24k, then 22k) followed by the other marks, highest first.
 func marks(scale: FrequencyScale, lowest: Double, highest: Double) -> [FrequencyMark] {
     let tops: [Double] = [24000, 22000]
     var result = tops.filter { $0 <= highest }.map { FrequencyMark(hz: $0, isTop: true) }
@@ -251,7 +232,6 @@ func marks(scale: FrequencyScale, lowest: Double, highest: Double) -> [Frequency
     return result
 }
 
-/// 0 at the bottom of the picture, 1 at the top.
 func height(of hz: Double, scale: FrequencyScale, lowest: Double, highest: Double) -> Double {
     switch scale {
     case .logarithmic: return log(hz / lowest) / log(highest / lowest)

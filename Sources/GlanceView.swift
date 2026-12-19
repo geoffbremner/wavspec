@@ -1,6 +1,5 @@
 import AppKit
 
-/// Where everything goes, worked out from the view's size.
 private struct Layout {
     let plot: NSRect
     let waveformArea: NSRect
@@ -9,7 +8,6 @@ private struct Layout {
     let spectrogramRows: [NSRect]
     let meterBars: [NSRect]
     let meterScale: NSRect
-    /// The peak and RMS numbers, above and below each meter bar.
     let peakReadouts: [NSRect]
     let rmsReadouts: [NSRect]
     let loudnessBox: NSRect
@@ -28,7 +26,6 @@ private struct Layout {
         spectrogramArea = spectrogram
         waveformRows = Layout.split(waveform, count: laneCount, gap: 4)
         spectrogramRows = Layout.split(spectrogram, count: laneCount, gap: 6)
-        // Each bar spans the whole meter column; a single lane uses the L position.
         let bars = [width - 138, width - 103].prefix(laneCount).map { (x: CGFloat) -> NSRect in
             return NSRect(x: x, y: plot.minY, width: 11, height: plot.height)
         }
@@ -56,21 +53,15 @@ private enum Colour {
     static let surround = NSColor(white: 0.27, alpha: 1)
     static let backing = NSColor.black
     static let lightGrey = NSColor(white: 0.66, alpha: 1)
-    /// Waveform bars not yet played, and played.
     static let waveform = NSColor(deviceRed: 0.30, green: 0.70, blue: 0.68, alpha: 1)
     static let waveformPlayed = NSColor(deviceRed: 0.30, green: 0.58, blue: 1.00, alpha: 1)
     static let mark = NSColor(white: 1, alpha: 0.35)
-    /// Waveform dBFS guide lines.
     static let guide = NSColor(white: 1, alpha: 0.10)
     static let outline = NSColor(white: 0, alpha: 0.7)
-    /// The peak readout: bright amber, easy to read on the grey surround.
     static let peakReadout = NSColor(deviceRed: 1.00, green: 0.78, blue: 0.20, alpha: 1)
-    /// Behind the peak readout for a few seconds after a clip.
     static let clip = NSColor(deviceRed: 0.86, green: 0.16, blue: 0.16, alpha: 1)
-    /// Darker than the surround, but not black: black is only for plots.
     static let loudnessBox = NSColor(white: 0.20, alpha: 1)
 
-    /// Five evenly spaced stops across the spectrogram's 90 dB window.
     static let stops: [[Double]] = [
         [0.00, 0.00, 0.03],
         [0.04, 0.12, 0.40],
@@ -80,39 +71,30 @@ private enum Colour {
     ]
 }
 
-/// The waveform scale's marks, from the top of a row toward its middle.
 private let waveformMarks = [0, -1, -2, -3, -4, -6, -8, -10, -12, -15, -18, -24, -30, -40]
-/// The order in which the marks are offered a label.
 private let waveformLabelOrder = [0, -6, -12, -3, -18, -24, -30, -1, -2, -4, -8, -10, -15, -40]
 
-/// One label of the waveform scale: which mark, on which half of its row, and its centre.
 private struct ScaleLabel {
     let dB: Int
     let top: Bool
     let centre: CGFloat
 }
 
-/// Where a waveform of this level reaches, above or below the middle of its row.
 private func waveformPosition(_ dB: Int, top: Bool, in row: NSRect) -> CGFloat {
-    // 0 dBFS is exactly the row's edge, whatever floating point makes of the middle.
     if dB == 0 { return top ? row.minY : row.maxY }
     let reach = CGFloat(pow(10, Double(dB) / 20)) * row.height / 2
     return top ? row.midY - reach : row.midY + reach
 }
 
-/// The y of the 1 pt tick and guide line at a position.
 private func waveformLineY(_ position: CGFloat, in row: NSRect) -> CGFloat {
     return min(position.rounded(), row.maxY - 1)
 }
 
-/// The labels of each row. All top halves are placed first, then the bottom halves
-/// take marks their row has not labelled yet. No two labels in any row come too close.
 private func waveformScaleLabels(rows: [NSRect]) -> [[ScaleLabel]] {
     var labels = [[ScaleLabel]](repeating: [], count: rows.count)
     var centres: [CGFloat] = []
     for top in [true, false] {
         for (i, row) in rows.enumerated() {
-            // Half a point of slack at the row's edge.
             let lowest = top ? row.minY - 0.5 : row.midY + 5
             let highest = top ? row.midY - 5 : row.maxY + 0.5
             for dB in waveformLabelOrder {
@@ -132,7 +114,6 @@ private func dBLabel(_ dB: Int) -> String {
     return dB < 0 ? "\u{2212}\(-dB)" : "\(dB)"
 }
 
-/// RGB bytes for each stored level, for the window starting at `floorDB`.
 private func colourTable(floorDB: Double) -> [[UInt8]] {
     return (0..<256).map { (byte: Int) -> [UInt8] in
         let dB = -140 + Double(byte) / 255 * 140
@@ -146,12 +127,10 @@ private func colourTable(floorDB: Double) -> [[UInt8]] {
     }
 }
 
-/// `4×`, or `5.7×` when not within 0.05 of a whole number.
 func zoomLabel(_ zoom: Double) -> String {
     return String(format: abs(zoom - zoom.rounded()) <= 0.05 ? "%.0f\u{00D7}" : "%.1f\u{00D7}", zoom)
 }
 
-/// The picture, or just its columns `firstColumn...lastColumn`, in colour.
 private func spectrogramImage(_ picture: SpectrogramPicture, table: [[UInt8]],
                               firstColumn: Int = 0, lastColumn: Int? = nil) -> NSImage? {
     let columns = (lastColumn ?? picture.columns - 1) - firstColumn + 1
@@ -188,7 +167,6 @@ private func attributes(font: NSFont, colour: NSColor, alignment: NSTextAlignmen
     return [.font: font, .foregroundColor: colour, .paragraphStyle: style]
 }
 
-/// White text over a dark edge, readable over both dark and bright parts of a picture.
 private func drawOutlined(_ text: String, at point: NSPoint, font: NSFont) {
     let string = text as NSString
     let edge = attributes(font: font, colour: Colour.outline)
@@ -200,24 +178,19 @@ private func drawOutlined(_ text: String, at point: NSPoint, font: NSFont) {
     string.draw(at: point, withAttributes: attributes(font: font, colour: .white))
 }
 
-/// Which part of which pyramid level a cropped spectrogram image holds.
 private struct CropKey: Equatable {
     let level: Int
     let first: Int
     let last: Int
 }
 
-/// The one custom view: all drawing, keys, clicks, scrolls and pinches.
 final class GlanceView: NSView {
     static let defaultFloorDB = -120.0
     static let floorRange: ClosedRange<Double> = -140.0 ... -80.0
 
     private(set) var message: String?
-    /// The file shown, from the moment it is open.
     private(set) var file: OpenedFile?
-    /// Its plots and meters. Missing until the display read is done.
     private(set) var data: AudioData?
-    /// Its zoom detail and loudness. Missing until the deferred read is done.
     private(set) var deferred: DeferredData?
     var scale = FrequencyScale.logarithmic {
         didSet { rebuildImages() }
@@ -225,7 +198,6 @@ final class GlanceView: NSView {
     var floorDB = GlanceView.defaultFloorDB {
         didSet { rebuildImages() }
     }
-    /// Set by `--check` to hold the playhead still.
     var fixedPlayTime: Double?
 
     var timeProvider: (() -> Double)?
@@ -236,15 +208,11 @@ final class GlanceView: NSView {
     var onFloorChanged: ((Double) -> Void)?
     var onClose: (() -> Void)?
 
-    /// One picture per lane, remade only when the file, scale or floor changes.
     private var images: [NSImage?] = []
     private var table: [[UInt8]] = []
-    /// Per lane index, the last zoomed crop drawn. Emptied along with `images`.
     private var crops: [Int: (key: CropKey, image: NSImage?)] = [:]
 
-    /// The part of the file shown. Not saved; every new file starts at 1×.
     private var timeWindow = TimeWindow(duration: 1, frameCount: 1)
-    /// Whether a zoomed view scrolls with playback. Panning turns it off.
     private var follow = true
     private var isDragging = false
 
@@ -277,7 +245,6 @@ final class GlanceView: NSView {
         rebuildImages()
     }
 
-    /// A newly opened file, before anything has been read from it. It starts at 1×.
     func showFile(_ newFile: OpenedFile) {
         message = nil
         file = newFile
@@ -289,7 +256,6 @@ final class GlanceView: NSView {
         rebuildImages()
     }
 
-    /// The plots and meters of the file shown. The user may have zoomed already, so the window stays.
     func showData(_ newData: AudioData) {
         data = newData
         rebuildImages()
@@ -297,12 +263,10 @@ final class GlanceView: NSView {
 
     func showDeferred(_ newDeferred: DeferredData) {
         deferred = newDeferred
-        // Crops made from the overview give way to ones from the detail.
         crops = [:]
         needsDisplay = true
     }
 
-    /// Used by `--check` to draw a zoomed panel.
     func setZoom(_ z: Double, centredOn time: Double) {
         timeWindow.setZoom(z, anchorTime: time, anchorFraction: 0.5)
         needsDisplay = true
@@ -325,10 +289,7 @@ final class GlanceView: NSView {
         return fixedPlayTime ?? timeProvider?() ?? 0
     }
 
-    // MARK: - Drawing
-
     override func draw(_ dirtyRect: NSRect) {
-        // Makes system colours come out dark, in a window and in --check alike.
         effectiveAppearance.performAsCurrentDrawingAppearance {
             self.drawContents()
         }
@@ -364,7 +325,6 @@ final class GlanceView: NSView {
         }
 
         let playTimeShown = min(max(time, 0), duration)
-        // At 1× the whole file is in the window, whatever rounding says about its ends.
         if data != nil && (timeWindow.zoom == 1 || timeWindow.contains(playTimeShown)) {
             let fraction = min(max(timeWindow.fraction(of: playTimeShown), 0), 1)
             let playheadX = (layout.plot.minX + layout.plot.width * CGFloat(fraction)).rounded()
@@ -376,12 +336,10 @@ final class GlanceView: NSView {
         drawFooter(played: time, duration: duration)
     }
 
-    /// The waveforms, spectrograms and meters, with their scales.
     private func drawPlots(_ data: AudioData, layout: Layout, backing: NSRect, time: Double, duration: Double) {
         let scaleLabels = waveformScaleLabels(rows: layout.waveformRows)
         Colour.backing.setFill()
         NSBezierPath(roundedRect: backing, xRadius: 4, yRadius: 4).fill()
-        // Before the bars, so that they show only on the black.
         drawWaveformGuides(rows: layout.waveformRows, labels: scaleLabels)
 
         for (i, lane) in data.lanes.enumerated() {
@@ -397,7 +355,6 @@ final class GlanceView: NSView {
         drawMeterScale(layout: layout, laneCount: data.lanes.count)
     }
 
-    /// Before the file has been read: no black, which would mean "nothing there".
     private func drawPendingPlots(layout: Layout, laneCount: Int) {
         let style = attributes(font: .systemFont(ofSize: 13), colour: .secondaryLabelColor, alignment: .center)
         let plot = layout.plot
@@ -433,8 +390,6 @@ final class GlanceView: NSView {
                                        alignment: .center, lineBreak: .byTruncatingTail))
     }
 
-    /// One bar per point. The bars sit on a grid counted from time 0, so a bar keeps its
-    /// contents while the view scrolls and only moves by whole points.
     private func drawWaveform(_ lane: Lane, in row: NSRect, time: Double) {
         let columns = Int(row.width.rounded(.down))
         let slices = lane.lows.count
@@ -442,14 +397,12 @@ final class GlanceView: NSView {
             let visibleSlices = Double(slices) / timeWindow.zoom
             let columnTime = timeWindow.span / Double(columns)
             let firstBar = Int((timeWindow.start / columnTime).rounded(.down))
-            // A whole number of points: 0 or -1.
             let shift = ((Double(firstBar) * columnTime - timeWindow.start) / columnTime).rounded()
             let playedBars = Int((time / columnTime).rounded())
             for k in 0...columns {
                 let bar = firstBar + k
                 let x = row.minX + CGFloat(k) + CGFloat(shift)
                 if x < row.minX || x >= row.minX + CGFloat(columns) { continue }
-                // Multiplied before dividing, so that at 1× this is exact.
                 var first = Int((Double(bar) * visibleSlices / Double(columns)).rounded(.down))
                 if first > slices - 1 { continue }
                 var last = Int((Double(bar + 1) * visibleSlices / Double(columns)).rounded(.down)) - 1
@@ -475,7 +428,6 @@ final class GlanceView: NSView {
     private func drawSpectrogram(_ lane: Lane, index: Int, in row: NSRect) {
         guard let picture = lane.pictures[scale], row.height > 0 else { return }
         if timeWindow.zoom == 1 {
-            // respectFlipped keeps row 0 at the top.
             images[index]?.draw(in: row, from: .zero, operation: .copy, fraction: 1, respectFlipped: true,
                                 hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
         } else {
@@ -486,11 +438,9 @@ final class GlanceView: NSView {
     }
 
     private func drawZoomedSpectrogram(_ lane: Lane, index: Int, in row: NSRect) {
-        // Until the zoom detail arrives, the overview is cropped instead: softer, but in place.
         guard let overview = lane.pictures[scale] else { return }
         let pyramid = deferred?.zoomPictures[index][scale] ?? [overview]
         guard let detail = pyramid.first else { return }
-        // The finest level with no more than two visible columns per point.
         let widest = 2 * Double(Int(row.width))
         let level = pyramid.firstIndex { (picture: SpectrogramPicture) -> Bool in
             return Double(picture.columns) / timeWindow.zoom <= widest
@@ -511,14 +461,12 @@ final class GlanceView: NSView {
             image = spectrogramImage(picture, table: table, firstColumn: first, lastColumn: last)
             crops[index] = (key: key, image: image)
         }
-        // The fractional source rect scrolls smoothly while the columns stay fixed in time.
         let source = NSRect(x: CGFloat(leftColumn - Double(first)), y: 0,
                             width: CGFloat(rightColumn - leftColumn), height: CGFloat(SpectrogramPicture.rows))
         image?.draw(in: row, from: source, operation: .copy, fraction: 1, respectFlipped: true,
                     hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
     }
 
-    /// Where the window sits in the file, in the gap above the spectrograms.
     private func drawPositionBar(layout: Layout) {
         let plot = layout.plot
         let y = layout.waveformArea.maxY + 6
@@ -534,7 +482,7 @@ final class GlanceView: NSView {
         let font = NSFont.systemFont(ofSize: 9, weight: .medium)
         let highestTop = row.minY + 1
         let lowestTop = row.maxY - 12
-        var placed: [CGFloat] = []    // label tops
+        var placed: [CGFloat] = []
         var previousTopMark: CGFloat?
 
         for mark in marks(scale: scale, lowest: picture.lowestHz, highest: picture.highestHz) {
@@ -570,7 +518,6 @@ final class GlanceView: NSView {
         drawOutlined(name, at: NSPoint(x: row.maxX - 4 - width, y: row.minY + 2), font: font)
     }
 
-    /// A faint line across each row at every labelled level but 0, on both halves.
     private func drawWaveformGuides(rows: [NSRect], labels: [[ScaleLabel]]) {
         for (i, row) in rows.enumerated() {
             for label in labels[i] where label.dB != 0 {
@@ -582,7 +529,6 @@ final class GlanceView: NSView {
         }
     }
 
-    /// Ticks and labels just right of the waveform rows.
     private func drawWaveformScale(rows: [NSRect], labels: [[ScaleLabel]], layout: Layout) {
         let style = attributes(font: .systemFont(ofSize: 8), colour: .secondaryLabelColor,
                                lineBreak: .byClipping)
@@ -593,11 +539,10 @@ final class GlanceView: NSView {
             }
             let others = waveformMarks.filter { !labelled.contains($0) }
             for top in [true, false] {
-                var drawn: [CGFloat] = []    // tick positions on this half
+                var drawn: [CGFloat] = []
                 for dB in labelled + others {
                     let position = waveformPosition(dB, top: top, in: row)
                     let isLabelled = labelled.contains(dB)
-                    // A short tick is left out where it would crowd the middle or another tick.
                     if !isLabelled && (abs(position - row.midY) < 2
                         || !drawn.allSatisfy({ abs($0 - position) >= 2 })) { continue }
                     fill(NSRect(x: x, y: waveformLineY(position, in: row),
@@ -612,7 +557,6 @@ final class GlanceView: NSView {
         }
     }
 
-    /// 0 to -60 dBFS, linear in dB like the bars: ticks beside each bar, a label every 6 dB.
     private func drawMeterScale(layout: Layout, laneCount: Int) {
         let strip = layout.meterScale
         let style = attributes(font: .systemFont(ofSize: 8), colour: .secondaryLabelColor,
@@ -655,8 +599,6 @@ final class GlanceView: NSView {
         fill(NSRect(x: bar.minX, y: tickTop, width: bar.width, height: 2), .white)
     }
 
-    /// The meter's two values as numbers, bold, changing once a second: peak in amber, RMS in the fill's colour.
-    /// For a few seconds after a clip, following the playhead, the peak is white on red, fading back to amber.
     private func drawMeterReadout(_ table: MeterTable, peakBox: NSRect, rmsBox: NSRect, time: Double) {
         let level = readoutReading(table: table, time: time)
         let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
@@ -675,8 +617,6 @@ final class GlanceView: NSView {
                                                    lineBreak: .byClipping))
     }
 
-    /// The whole file's integrated loudness and loudness range, in a small box of their own.
-    /// `nil` while they are still being measured.
     private func drawLoudness(_ loudness: Loudness?, in box: NSRect) {
         Colour.loudnessBox.setFill()
         NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
@@ -688,7 +628,6 @@ final class GlanceView: NSView {
         let valueColour: NSColor = loudness == nil ? .secondaryLabelColor : .labelColor
         let integrated = loudness.map { integratedText($0.integrated) } ?? pending
         let range = loudness.map { rangeText($0.range) } ?? pending
-        // Each line's offset from the top of the box, and its height.
         let lines: [(CGFloat, CGFloat, String, NSFont, NSColor)] = [
             (6, 10, "LOUDNESS", title, .secondaryLabelColor),
             (22, 10, "Integrated", caption, .secondaryLabelColor),
@@ -698,7 +637,6 @@ final class GlanceView: NSView {
             (76, 16, range, value, valueColour),
             (92, 10, "LU", caption, .secondaryLabelColor)
         ]
-        // A very short box must not spill its text below.
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: box).addClip()
         for (offset, height, text, font, colour) in lines {
@@ -723,7 +661,6 @@ final class GlanceView: NSView {
         let other = scale == .logarithmic ? "linear" : "log"
         let keys = "Space: play    ← →: skip 5 s    \u{2212} +: sensitivity (\u{2212}\(Int(-floorDB)) dB)"
             + "    L: \(other)"
-        // The longest hint that fits, if either does.
         for hint in [keys + "    ↑ ↓: zoom    Esc: close", keys + "    Esc: close"] {
             let width = (hint as NSString).size(withAttributes: style).width
             if width + 140 < bounds.width {
@@ -733,18 +670,16 @@ final class GlanceView: NSView {
         }
     }
 
-    // MARK: - Input
-
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 49: playOrPause()
         case 123: skip(by: -5)
         case 124: skip(by: 5)
-        case 126: zoomFromKey(to: timeWindow.zoom * 2)   // Up
-        case 125: zoomFromKey(to: timeWindow.zoom / 2)   // Down
-        case 29: zoomFromKey(to: 1)                      // 0
-        case 24, 69: changeFloor(by: -10)                // = and keypad +: more sensitive
-        case 27, 78: changeFloor(by: 10)                 // - and keypad -: less sensitive
+        case 126: zoomFromKey(to: timeWindow.zoom * 2)
+        case 125: zoomFromKey(to: timeWindow.zoom / 2)
+        case 29: zoomFromKey(to: 1)
+        case 24, 69: changeFloor(by: -10)
+        case 27, 78: changeFloor(by: 10)
         case 37:
             scale = scale.toggled
             onScaleChanged?(scale)
@@ -776,20 +711,17 @@ final class GlanceView: NSView {
 
     private func skip(by seconds: Double) {
         follow = true
-        // The seek goes through `onSeek`, so the target is worked out here too.
         let target = playTime + seconds
         onSeek?(target)
         reveal(min(max(target, 0), timeWindow.duration))
     }
 
-    /// Centres the window on `time` if it is off screen.
     private func reveal(_ time: Double) {
         if !timeWindow.contains(time) {
             timeWindow.centre(on: time)
         }
     }
 
-    /// Zooms around the playhead if it is on screen, else around the middle.
     private func zoomFromKey(to zoom: Double) {
         let time = playTime
         if timeWindow.contains(time) {
@@ -799,7 +731,6 @@ final class GlanceView: NSView {
         }
     }
 
-    /// Zooms so that the time under the pointer stays there.
     private func zoomAtPointer(to zoom: Double, event: NSEvent) {
         guard let file = file else { return }
         let x = convert(event.locationInWindow, from: nil).x
@@ -813,7 +744,6 @@ final class GlanceView: NSView {
         zoomAtPointer(to: timeWindow.zoom * (1 + Double(event.magnification)), event: event)
     }
 
-    /// With Command, zooms at the pointer. Without, pans a zoomed view.
     override func scrollWheel(with event: NSEvent) {
         guard let file = file else {
             super.scrollWheel(with: event)
@@ -829,10 +759,8 @@ final class GlanceView: NSView {
         let dy = event.scrollingDeltaY
         var delta = abs(dx) >= abs(dy) ? dx : dy
         if !precise { delta *= 10 }
-        // Events with no movement must not stop the follow.
         guard timeWindow.zoom > 1, delta != 0 else { return }
         let plot = Layout(bounds: bounds, laneCount: file.laneNames.count).plot
-        // The audio moves with the fingers.
         timeWindow.pan(bySeconds: -Double(delta / plot.width) * timeWindow.span)
         follow = false
         needsDisplay = true
@@ -853,7 +781,6 @@ final class GlanceView: NSView {
         needsDisplay = true
     }
 
-    /// Only the horizontal position counts, anywhere in the view.
     private func seek(to event: NSEvent) {
         guard let file = file else { return }
         let x = convert(event.locationInWindow, from: nil).x

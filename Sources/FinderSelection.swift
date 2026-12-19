@@ -7,7 +7,6 @@ enum FinderResult {
     case failed(String)
 }
 
-/// Asks Finder for the selected file. Call on the main thread.
 enum FinderSelection {
     private static let source = """
     tell application "Finder"

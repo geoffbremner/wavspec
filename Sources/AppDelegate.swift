@@ -10,9 +10,7 @@ private enum Message {
     }
 }
 
-/// The menu-bar item, the hotkey, and what Option-Space does.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    // Made up front: files opened with the app arrive before launching has finished.
     private let panel = PanelController()
     private var statusItem: NSStatusItem?
     private var hotkey: Hotkey?
@@ -70,7 +68,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showSelection(FinderSelection.ask())
             return
         }
-        // Visible: only a different file keeps the panel open.
         if case .file(let url) = FinderSelection.ask(),
            url.standardizedFileURL.path != panel.shownURL?.standardizedFileURL.path {
             panel.open(url)

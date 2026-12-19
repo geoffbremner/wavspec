@@ -1,24 +1,18 @@
 import Foundation
 
-/// Whole-file loudness: integrated loudness to ITU-R BS.1770-4 (the same as -2 and -3 for mono and
-/// stereo) and loudness range to EBU Tech 3342.
 struct Loudness {
-    /// LUFS. nil when the file is shorter than one 400 ms block; −∞ when every block is gated out.
     let integrated: Double?
-    /// LU. nil when the file is shorter than one 3 s block.
     let range: Double?
 }
 
-/// Per channel, how much it counts (BS.1770-4). The channel order is assumed, not read from the file.
 func loudnessWeights(channelCount: Int) -> [Double] {
     switch channelCount {
-    case 5: return [1, 1, 1, 1.41, 1.41]       // L R C Ls Rs
-    case 6: return [1, 1, 1, 0, 1.41, 1.41]    // L R C LFE Ls Rs
+    case 5: return [1, 1, 1, 1.41, 1.41]
+    case 6: return [1, 1, 1, 0, 1.41, 1.41]
     default: return [Double](repeating: 1, count: channelCount)
     }
 }
 
-/// One second-order filter section, with a0 already divided out.
 private struct Biquad {
     let b0: Double
     let b1: Double
@@ -26,8 +20,6 @@ private struct Biquad {
     let a1: Double
     let a2: Double
 
-    /// The two K-weighting stages, high shelf then high-pass, for any sample rate (libebur128's
-    /// derivation). At 48 kHz this is the BS.1770 table.
     static func kWeighting(sampleRate: Double) -> (shelf: Biquad, highPass: Biquad) {
         var f0 = 1681.974450955533
         let gain = 3.999843853973347
@@ -53,14 +45,12 @@ private struct Biquad {
     }
 }
 
-/// One channel's memory in both stages, carried across chunks.
 private struct FilterState {
     var shelf1 = 0.0
     var shelf2 = 0.0
     var high1 = 0.0
     var high2 = 0.0
 
-    /// Very small values become 0, so that silence never reaches the slow denormals.
     mutating func flush() {
         if abs(shelf1) < 1e-25 { shelf1 = 0 }
         if abs(shelf2) < 1e-25 { shelf2 = 0 }
@@ -69,10 +59,8 @@ private struct FilterState {
     }
 }
 
-/// K-weights the samples (direct form II transposed) and returns the sum of the squared output.
 private func filteredEnergy(_ samples: UnsafePointer<Float>, count: Int, shelf: Biquad, highPass: Biquad,
                             state: inout FilterState) -> Double {
-    // Locals, so that the loop works in registers.
     var s1 = state.shelf1
     var s2 = state.shelf2
     var h1 = state.high1
@@ -95,7 +83,6 @@ private func filteredEnergy(_ samples: UnsafePointer<Float>, count: Int, shelf: 
     return energy
 }
 
-/// Feeds on every channel of every chunk; keeps one weighted K-weighted energy per complete 100 ms.
 final class LoudnessBuilder {
     private let sampleRate: Double
     private let frameCount: Int
@@ -103,7 +90,6 @@ final class LoudnessBuilder {
     private let shelf: Biquad
     private let highPass: Biquad
     private var states: [FilterState]
-    /// Per complete segment, its weighted energy and its length in frames.
     private var energies: [Double] = []
     private var lengths: [Int] = []
     private var position = 0
@@ -124,12 +110,10 @@ final class LoudnessBuilder {
         return Int((Double(k) * sampleRate / 10).rounded(.down))
     }
 
-    /// `data` holds `count` samples of each channel, following on from the last call.
     func append(_ data: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int) {
         var done = 0
         while done < count {
             let segmentEnd = boundary(energies.count + 1)
-            // The frames after the last complete segment count for nothing.
             if segmentEnd > frameCount { break }
             let length = min(count - done, segmentEnd - position)
             if length > 0 {
@@ -152,12 +136,10 @@ final class LoudnessBuilder {
         }
     }
 
-    /// Uses the segments completed so far, which is all of them unless the read ended early.
     func finish() -> Loudness {
         return Loudness(integrated: integratedLoudness(), range: loudnessRange())
     }
 
-    /// The mean power of every run of `size` segments, one starting at each segment.
     private func blockPowers(size: Int) -> [Double] {
         guard energies.count >= size else { return [] }
         return (0...(energies.count - size)).map { (first: Int) -> Double in
@@ -167,7 +149,6 @@ final class LoudnessBuilder {
         }
     }
 
-    /// 400 ms blocks, gated at −70 LUFS and then at 10 LU below the mean of what is left.
     private func integratedLoudness() -> Double? {
         let blocks = blockPowers(size: 4)
         if blocks.isEmpty { return nil }
@@ -177,7 +158,6 @@ final class LoudnessBuilder {
         return blockLoudness(mean(audible.filter { blockLoudness($0) > threshold }))
     }
 
-    /// 3 s blocks, gated at −70 LUFS and 20 LU below the mean; the 10th to the 95th percentile.
     private func loudnessRange() -> Double? {
         let blocks = blockPowers(size: 30)
         if blocks.isEmpty { return nil }
@@ -193,7 +173,6 @@ final class LoudnessBuilder {
     }
 }
 
-/// A K-weighted power in LUFS; −∞ for none.
 private func blockLoudness(_ power: Double) -> Double {
     return power > 0 ? -0.691 + 10 * log10(power) : -Double.infinity
 }
@@ -202,13 +181,11 @@ private func mean(_ values: [Double]) -> Double {
     return values.reduce(0, +) / Double(values.count)
 }
 
-/// "−23.0", "−∞", or "—" when there is no value.
 func integratedText(_ lufs: Double?) -> String {
     guard let value = lufs else { return "\u{2014}" }
     return readoutText(value)
 }
 
-/// "10.0", or "—" when there is no value.
 func rangeText(_ lu: Double?) -> String {
     guard let value = lu else { return "\u{2014}" }
     return String(format: "%.1f", value)
